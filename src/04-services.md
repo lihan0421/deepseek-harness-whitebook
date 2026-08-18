@@ -732,6 +732,10 @@ const COMPACTION_INSTRUCTION = [
 
 ## 4.7 会话持久化与投影
 
+
+<!--FIG event-derive-->
+<!--FIG compaction-flow-->
+
 ### 包 `packages/session/session-checkpoint-policy`
 
 检查点策略把「语义持久性」织进三条边界，全部以 `ctx.sessions.flush(session)` 为原语（flush 是会话存储的显式排空——等待写后缓冲把该会话已提交事件全部落盘）。`llm/stream` 的包装最为精妙：**下游模型流的构造被延迟到请求前缀完全落盘之后**——`afterCheckpoint` 返回一个惰性生成器，第一个块被索取时才先 flush 再 `yield* next()`，检查点拒绝（flush 失败）意味着适配器根本不会派发：

@@ -116,7 +116,9 @@ export function bindSnapshotSelector<T>(w: HostObservable<T>): SnapshotSelectorH
 
 客户端栈里**只有一个 hook 构造器**：引擎、宿主一律外销裸源（`HostObservable<T>` = subscribe/getSnapshot），绑定只发生在 React 侧。subscribe/getSnapshot 每源捕获一次成稳定闭包（顺带重绑方法型源的 `this`），组件跨渲染永不再订阅；`scoped-slots` / `session-provider` / `use-invoke` 分别提供 slot 作用域注入、会话提供者与调用面。
 
-## 6.9 client/ui-* —— 二十个 UI 插件
+## 6.9 client/ui-* —— 三十一个 UI 插件
+
+<!--FIG ui-slot-tree-->
 
 **ui-conversation** 是会话区主视图：skeleton（`src/client/skeleton/`）负责输入框的浏览器兼容层（`isSafariBrowser` / `repairSafariTextareaLayout` 修 Safari 文本域布局），composer 是 `src/client/input/` 的 `InputMachine` + `ComposerBlockRegistry` + `ComposerSubmissionPolicy`：draft 文本中嵌入 `PLACEHOLDER = '￼'` 占位符表达已提交块，`projectClipboard` 在粘贴时把块重新投映为文本，提交策略统一裁决"可提交/需确认"。`conversation-nodes/` 注册各节点渲染器。
 
@@ -139,7 +141,57 @@ ctx.slots.inject('conversation.view', () => ctx.slots.register({
 
 **ui-commands**：`CommandUiRuntime extends Service`（`src/client/service.ts`，454 行）实现命令目录（`directory.ts`）——目录是**线派生缓存**，`connection/reset` 事件即失效重拉（§6.5）；命令弹层 `PopupSelectView` 同 slot 体系注册。**ui-input-trigger**：`core/detect.ts` 是从 caret 向左扫描的纯函数触发器检测——`/` 与 `@` 只在词边界开启（draft 开头、空白后、标点后），两个 URL 例外（`https:/…` 的 scheme 冒号后、`//` 的第二个斜杠）被测试钉死；guard tier（plain/claimed/frozen）随输入阶段压制触发。
 
-**ui-sidebar**：`SidebarRoot.tsx` 声明会话/工作区/布局的侧栏座位，`inject = ['slots','layout','sessions','workspaces','locale']`。**ui-agents 相关**：`ui-agent-preset` 提供 agent 预设选择器；`ui-subagent`/`ui-tool` 是"纯 UI、零宿主行为"的典范——host 面 `export function apply(): void {}` 空实现，仅靠 `exports["./client"]` 的 `dsh.client` 声明让浏览器半体被发现（§6.10 的 client 发现机制）。**ui-settings-plugins / ui-settings-plugin-inventory**：插件管理页，配合 host 侧 `plugin-inventory` 网关（§6.11）。**ui-theme**：`apply` 里两处惰性注入——有 settings 时注册持久化 schema（`THEME_SETTINGS_NAMESPACE`），有 webServer 时 `tapIndex` 把**首屏主题**注入 HTML（`injectBootTheme`，无 JS 时的预插件 palette）。**ui-cordis** 的卡片模型在 §6.10。其余 ui-\*（attachment、deliverables、goal、jobs、layout、message-feedback、model-selection、permission-presets、plan、primitives、settings、settings-general、settings-models、skill、slots、user-questions、workflow-run、workspace、directory-picker-browse/native）共享同一模式：slots 登记 + locale 字典 + uSES 快照消费，`ui-slots` 提供注册语义/声明账本/加载期校验/卸载级联（SlotCore 纯核心），`ui-layout` 的 AppFrame 占据 `root` 单槽并声明全部子座位。
+**ui-sidebar**：`SidebarRoot.tsx` 声明会话/工作区/布局的侧栏座位，`inject = ['slots','layout','sessions','workspaces','locale']`。**ui-agents 相关**：`ui-agent-preset` 提供 agent 预设选择器；`ui-subagent`/`ui-tool` 是"纯 UI、零宿主行为"的典范——host 面 `export function apply(): void {}` 空实现，仅靠 `exports["./client"]` 的 `dsh.client` 声明让浏览器半体被发现（§6.10 的 client 发现机制）。**ui-settings-plugins / ui-settings-plugin-inventory**：插件管理页，配合 host 侧 `plugin-inventory` 网关（§6.11）。**ui-theme**：`apply` 里两处惰性注入——有 settings 时注册持久化 schema（`THEME_SETTINGS_NAMESPACE`），有 webServer 时 `tapIndex` 把**首屏主题**注入 HTML（`injectBootTheme`，无 JS 时的预插件 palette）。**ui-cordis** 的卡片模型在 §6.10。
+
+### 6.9.1 会话内容族（attachment / deliverables / message-feedback / user-questions）
+
+**ui-attachment**：纯 React 附件原子组件——draft 图片轨道（`draft-image` rail）、消息图库（`gallery`）、原图灯箱（`original-image`），消费宿主 `ctx.attachments`（§4.x）的内容寻址引用。
+
+**ui-deliverables**：把"已产出文件"行注册进 chat 的 turn-tail 链（`conversationEvents.register(deliverablesDefinition)`），并提供 `chatFileMentions` 服务把结尾散文中内联的代码文件名链接到产出文件——`inject = ['slots','locale','conversationEvents','connection']`，连接层用于按需拉取文件内容。
+
+**ui-message-feedback**：每条 assistant 消息的赞/踩控件，挂进 `conversation.chat.assistant-actions` 链槽；每会话一个 `MessageFeedbackController` 驱动，数据经 `remote.messageFeedback` Host Remote（§4.x message-feedback 的浏览器半面）。
+
+**ui-user-questions**：Web 端 `ask_user_question` 特性——宿主工具挂载 + composer 接管式提问 UI（问题卡片、选项/文本输入、取消），UI 进 `conversation.chat.node` / overlay 槽，RPC 走 host user-questions Remote。
+
+### 6.9.2 会话状态族（goal / jobs / plan / workflow-run）
+
+**ui-goal**：`GoalBar` 停靠在 composer 上方的 `conversation.input.dock` 槽。纯投影模式——实时目标经 `useProjection('goal')` 到达（历史尾页播种 + 会话增量更新），变更经 `remote.goals` RPC（§4.x goal 的浏览器半面）。
+
+**ui-jobs**：会话头后台任务入口，渲染该会话 `ctx.jobs` 记录。数据**完全来自 `jobsBySession` 列表镜像**（runtime 从 `session/jobs` 帧镜像）——插件不发任何 RPC，是"投影消费"的教科书用例。
+
+**ui-plan**：计划模式 composer 控件，占 `conversation.input.plan` 命名槽，渲染激活态 chip；`/plan` 命令通道走 `remote.commands`，chip 文案由 plan 投影的有效目标决定（§4.x plan-mode 的浏览器半面）。
+
+**ui-workflow-run**：持久化 workflow-run 会话节点——`conversationEvents.register(workflowRunDefinition)` 注册事件定义 + 嵌套成员披露 UI；会话投影中的 workflow-run 数据由 Host `dsh-workflow-*`（§5b）支撑。
+
+### 6.9.3 模型与权限族（model-selection / permission-presets）
+
+**ui-model-selection**：两个入口共享一个每会话目录（`ModelDirectoryResolver` / `ctx.modelDirectories`）——`/model` popupSelect 贡献 + composer 命名槽 `conversation.input.model` 的按钮行，作用于 `session.models` / `session.selectModel`；`ui-settings-models` 是它的设置面。
+
+**ui-permission-presets**：挂在宿主 `/permission` 命令上的 popupSelect 装饰——平铺预设列表、当前值标 active、pick 即切换；另有一个新会话默认行进 General 设置（`settings.general.item` 槽），读权限投影（§4.x）。
+
+### 6.9.4 设置域（settings / settings-general / settings-models）
+
+**ui-settings**：设置域基座插件——提供 `ctx.settingsScope`（设置的 Host 传输：每个偏好行经它绑定持久化段落）并拥有 settings 槽族（`settings.section`、`settings.general.item`、`settings.plugins.*`、`settings.onboarding`）的**规范槽型契约**；`inject = []`（被注入方而非注入方）。
+
+**ui-settings-general**：设置壳与产品 onboarding——渲染 `sidebar.settings` occupant（面板 chrome、分节导航、onboarding 舞台），注册 General 页"无主复制"内容（语言、主题、权限预设行）+ 版本化欢迎通知；注册都经 `slots.inject`，**不假定加载顺序**。
+
+**ui-settings-models**：Models 设置页与 onboarding 对话框（内部测试 + 官方 DeepSeek 两套有序引导），共享本包 modal 封装，`onboarding-copy.ts` 承载引导文案；`remote.modelDirectories` / 凭据 join，Host 侧由 apiproxy 的 model API 支撑。
+
+### 6.9.5 工作区与目录族（workspace / directory-picker-×2）
+
+**ui-workspace**：`WorkspaceBrowser` 填 `sidebar.workspaces` 洞（整个浏览区）、`WorkspacePicker` 填 `conversation.hero.workspace` 洞；**两个 directory-flow 洞刻意留空**给 browse/native 后端填充（见下）——注入面 `['slots','sessions','workspaces','locale']`。
+
+**ui-directory-picker-browse**：应用内"选择工作区目录"对话框后端，通过 `slots.inject` 占据 `conversation.hero.workspace.directoryFlow` 与 `sidebar.workspaces.directoryFlow` 两个洞，驱动 node 半的 `host.listDirectory`/创建原语；**不假定 ui-workspace 的加载顺序**（slots.inject 声明式挂载）。
+
+**ui-directory-picker-native**：OS 原生选择器的 renderless occupant——每次 `open` 驱动 `host.pickDirectory`，结果回报给工作区流；与 browse 版**互斥二选一**，由宿主 `directory-picker-auto` 的引导决议决定挂哪个（§6.11）。
+
+### 6.9.6 基础设施族（primitives / slots / layout）
+
+**ui-primitives**：纯 React 原子组件库（**零 cordis**）——控件（Button/Input/Menu/Modal/HoverCard）、图标集、markdown 渲染（micromark + shiki + katex 流水线）、JSON 检视器与 ANSI 渲染；被几乎全部 ui-* 包消费，是 web 静态模块表的 shell-bundled 成员（§6.4）。
+
+**ui-slots**：插槽注册表**纯核心**（零运行时依赖、无 cordis）——`SlotMap` 声明合并（`declare module '@deepseek-ai/dsh-client-ui-slots'`）、四种 `SlotKind`（single/list/keyed/chain）、`SlotScope`（root/session-maybe/session）、单一 `register` 组合 API；`SlotCore` 构造时播种唯一的先验声明 `root`（single/root，框架所有）——**整棵渲染树的根洞**；加载期校验（未声明即注册、重复声明、跨 scope 挂共享 store）全部 fail loud，渲染热路径零复查。
+
+**ui-layout**：壳插件——一次 `register()` 把 `AppFrame` 贡献进 runtime 内建 `root` 槽，同时**声明四个子槽**（sidebar / conversation / details / shell.overlay），并座列四个洞与 `ctx.layout` 视图状态服务（导航 + 面板）；`web/app-shell` 的 inject 列表含 `layout`，`ui-sidebar`、`ui-workspace` 注册进它声明的槽。
 
 ## 6.10 extensions —— 动态 Cordis 插件四件套
 
@@ -201,8 +253,10 @@ typert/loader    —— Loader 集成：生成产物的挂载
 | demo | 形态 | 演示点 |
 | --- | --- | --- |
 | `acp-agent` | ACP 自动化服务器 app | agent spine + JSONL 持久化 + ACP transport，stdout 跑 JSON-RPC bin |
-| `headless-agent` | `agent-spine-demo` | 默认无 executor/无 UI 的 agent spine：fallback 会话标题、provider 路由重试、可选持久化 |
+| `headless-agent` | `agent-spine-demo` 的顶层运行形态 | 默认无 executor/无 UI 的 agent spine：fallback 会话标题、provider 路由重试、可选持久化 |
 | `jsonrpc-agent` | stdio 单命令 | 用真实 Loader 启动外部 Cordis 配置，跑 SDK 的 JSON-RPC 协议 |
+
+**注意区分两层 examples**：顶层 `examples/`（acp-agent / headless-agent / jsonrpc-agent / mcp-memory / web-cordis / web-schedule）是**可运行 demo**——每个子目录自带 `cordis.yml`，通过根 `examples/package.json` 的**联合 workspace member** 解析插件（`workspace:*` 走 `exports→lib`），专为真实 Loader 冒烟（§6.16 loader-smoke）而存在，不是构建目标（tsdown 的显式 glob 排除它们）；`packages/examples/`（`acp-demo` / `agent-spine-demo` / `jsonrpc-demo`）则是**demo app 的包形态**——并入 workspace 的正式包，有自己独立的 `package.json` 与 src，供开发者当作"app 骨架"照抄。
 
 它们是"零装配跑一个 dsh agent"的最短路径，也是 `loader-smoke` 测试的目标（src 模式用 tsx 直启 TS 源码、lib 模式走 built `exports` 模拟安装消费者，`DSH_EXAMPLE_MODE=lib` 切换，见 6.16）。
 

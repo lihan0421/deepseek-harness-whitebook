@@ -191,6 +191,8 @@ worker 实现在新鲜 worker 的**可逃逸 vm 上下文**里执行模型脚本
 
 ### 5b.4.2 共享一次驱动 `subagent-in-process-driver`（`packages/subagent/subagent-in-process-driver/src/index.ts`）
 
+<!--FIG subagent-flow-->
+
 spawn 与 fork 两个 provider 共用的**单次运行驱动**：
 
 ```ts

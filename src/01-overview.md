@@ -83,17 +83,19 @@ overrides:
 
 `tools/pre-execute`(waterfall) → guard（单调守卫）→ 执行 → result，支持并行调度、独占屏障、per-call 沙箱、超时、`concludesTurn` 语义与 Code Mode（把全部工具折叠为一个 `run_code` 工具）。详见 3.4。
 
-## 1.5 一张图看分层依赖
+## 1.5 分层依赖速览
 
-```
-apps/cli, apps/web（外表层）
-  └─ boot/app-boot, boot/cmdline（启动胶水）
-      └─ bundle/base, headless, web-app（profile 补丁层）
-          └─ packages/core/*（agent/session/tools/system-prompt/scope/agent-loop）
-              └─ 能力 seam（llm, fs, shell, subprocess, sandbox, spill, storage…）
-                  └─ 实现包（*-local, *-sqlite, *-e2b…）+ 策略包（*-policy）+ 工具包（tool-*）
-                      └─ 客户端/host 层（client/*, host/*）与协议层（sdk/*, acp, api, typert）
-```
+完整的分层架构见 1.1 的架构图；各层在后续章节逐一展开：
+
+| 层 | 章节 |
+| --- | --- |
+| 外表层（apps/cli、apps/web）与启动链路 | 第 2 章 |
+| 运行时核心（packages/core） | 第 3 章 |
+| 模型与数据服务（llm/存储/会话持久化/遥测） | 第 4 章 |
+| 能力层（fs/shell/sandbox/subagent/workflow…） | 第 5 章 |
+| 客户端/宿主/协议（web shell/连接/mcp/sdk/typert） | 第 6 章 |
+| 原生与 Python | 第 7 章 |
+| 工程化 | 第 8 章 |
 
 ## 1.6 术语约定（全书通用）
 

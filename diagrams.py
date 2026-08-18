@@ -286,6 +286,61 @@ FIG["build-pipeline"] = fig(
     )
 )
 
+FIG["event-derive"] = fig(
+    "日志即事实：一切派生都是从事件日志重放的纯折叠",
+    "<div class='dstack'>" +
+    row(box("Session 事件日志", "turn/* · step/* · user/assistant/tool/* · request/*\nappend-only · 不可变 · 白名单信封", "a")) +
+    edge("同一份日志，多个纯折叠消费者") +
+    row(box("surface 折叠", "→ 模型可见消息历史", "b"),
+        box("token-meter 折返", "→ token 用量与上下文压力", "b"),
+        box("session-stats", "→ 计数与墙钟时间", "b")) +
+    row(box("title 折叠", "→ 会话标题（findLast）", "b"),
+        box("telemetry 投影", "→ OTel / 遥测记录", "b"),
+        box("replay", "→ 确定性回归测试", "b")) +
+    "</div>"
+)
+
+FIG["compaction-flow"] = fig(
+    "焦点压缩：surface 上的替换 + 影子价格记账",
+    "<div class='dstack'>" +
+    row(box("压缩前日志", "旧 user/assistant 回合 · 工具结果 · request/header", "a")) +
+    edge("compaction/start 上锁（log-only）") +
+    row(box("token-meter 压力触发 / 显式 /compact", "compaction-basic：摘要指令作为 FINAL user message（复用 KV cache）", "d")) +
+    edge("shadowedRange / shadowedSeqs 记账") +
+    row(box("compaction/summary 事件", "摘要 LLM 调用 facts：provider/model/maxTokens/usage（可重建）", "c")) +
+    edge("surface 替换") +
+    row(box("压缩后日志", "checkpoint user/message（<compacted-summary>）+\n被遮蔽区间 shadowedSeqs（prune 影子价格扣减）", "b")) +
+    "</div>"
+)
+
+FIG["subagent-flow"] = fig(
+    "子代理消息流：父 agent 通过 ctx.subagents 派生子进程/进程内 agent",
+    "<div class='dstack'>" +
+    row(box("父 Agent（inbox 驱动）", "tool-subagent / subagent_run 调用", "a")) +
+    edge("named-provider registry 选后端") +
+    row(box("in-process spawn/fork", "同进程 ctx.agents 上跑子 agent（共享 driver）", "b"),
+        box("dsh-sdk / ACP", "stdio JSON-RPC 子进程 runtime", "b"),
+        box("claude-code / codex", "官方 CLI 子进程", "b")) +
+    edge("子 agent 消息通过 continuation 回传") +
+    row(box("父 Agent inbox 回收", "send_message / interrupt_agent / list_agents 全局工具", "c")) +
+    "</div>"
+)
+
+FIG["ui-slot-tree"] = fig(
+    "前端 slot 渲染树：AppRoot → AppFrame → 声明槽 → 组件",
+    "<div class='dstack'>" +
+    row(box("AppRoot（闸门）", "依赖全部激活后才放行渲染", "d")) +
+    edge() +
+    row(box("root 槽（内置先验声明）", "ui-layout 的 AppFrame 占据", "a")) +
+    edge("声明四个子槽") +
+    row(box("sidebar", "会话树 · 工作区 · 设置入口（occupant 体系）", "b"),
+        box("conversation", "chat 节点链 · input dock/overlay · 视图切换（chat/trajectory）", "b"),
+        box("details / shell.overlay", "详情面板与全局浮层", "b")) +
+    edge("ui-* 插件按 slots.inject 声明挂载（顺序无关）") +
+    row(box("ui-sidebar · ui-workspace · ui-settings-* · ui-goal · ui-jobs · ui-model-selection …", "每个组件一个槽位注册 + locale 字典 + uSES 快照消费", "c")) +
+    "</div>"
+)
+
 FIG["pattern-map"] = fig(
     "六个核心设计模式构成系统语法",
     "<div class='dstack'>" +
