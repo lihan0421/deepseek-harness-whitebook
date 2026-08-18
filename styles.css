@@ -77,6 +77,9 @@ pre {
   font: 13.5px/1.6 "JetBrains Mono", Consolas, "SF Mono", Menlo, monospace;
   margin: 12px 0 16px;
 }
+/* python-markdown codehilite keeps a wrapper div with an inline white
+ * background; force it to the same code background so no white halo shows. */
+div.codehilite { background: var(--code-bg) !important; border-radius: 8px; }
 code { font-family: "JetBrains Mono", Consolas, "SF Mono", Menlo, monospace; font-size: .9em; }
 p code, li code, td code {
   background: #eef1f4; border: 1px solid #e2e6ea; border-radius: 5px; padding: 1px 6px; color: #c7254e;
