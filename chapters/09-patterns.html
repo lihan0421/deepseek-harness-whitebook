@@ -1,0 +1,134 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>第9章 核心设计模式总结 · DeepSeek Harness 白皮书</title>
+<link rel="stylesheet" href="../styles.css">
+</head>
+<body>
+<nav class="topnav">
+  <a href="../index.html">🏠 首页</a>
+  <span class="crumb">第9章 · 核心设计模式总结</span>
+  <span style="flex:1"></span><a href="08-engineering.html">← 第8章 工程化设施</a>
+  <span style="width:14px"></span><span></span>
+</nav>
+<div class="container"><main class="page">
+<h1><span class="sec-no">第9章</span>核心设计模式总结</h1>
+<div class="small-note" style="margin-bottom:18px">六个贯穿全仓的模式与阅读路径</div>
+<details class="tocbox" open><summary>本页目录</summary><ul><li class="toc-l2"><a href="#91">9.1 六个核心设计模式</a></li><li class="toc-l2"><a href="#92">9.2 按图索骥：推荐阅读路径</a></li><li class="toc-l2"><a href="#93">9.3 归档对照</a></li></ul></details>
+<blockquote>
+<p>通读全仓后，六个反复出现的模式构成了这个系统的"语法"。本章把它们归纳成可迁移的心智模型，并给出按图索骥的阅读路径。</p>
+</blockquote>
+<h2 id="91">9.1 六个核心设计模式</h2>
+<div class="fig"><p class="fig-title">六个核心设计模式构成系统语法</p><div class='dstack'><div class="drow"><span class="dbox dbox-a"><span class="db-title">① Seam 三角</span><span class="db-sub">抽象契约/实现/策略工具</span></span><span class="dbox dbox-b"><span class="db-title">② 日志即事实</span><span class="db-sub">append-only 事件源 + 派生</span></span></div><div class="drow"><span class="dbox dbox-c"><span class="db-title">③ 作用域隔离</span><span class="db-sub">注册向下继承/事件向上延伸</span></span><span class="dbox dbox-d"><span class="db-title">④ 扩展点=事件+mode</span><span class="db-sub">emit/waterfall/serial/parallel</span></span></div><div class="drow"><span class="dbox dbox-e"><span class="db-title">⑤ 配置即代码</span><span class="db-sub">profile/bundle/patch 补丁栈</span></span><span class="dbox dbox-c"><span class="db-title">⑥ 守卫严于放行</span><span class="db-sub">fail-closed · 单调拒绝 · 默认关</span></span></div></div></div>
+
+<h3 id="seam">模式一：Seam 三角 —— 抽象契约 / 具体实现 / 策略与工具</h3>
+<p>这是全仓最普遍的形态。以文件系统为例：</p>
+<table>
+<thead>
+<tr>
+<th>角色</th>
+<th>包</th>
+<th>内容</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>抽象 seam</td>
+<td><code>packages/fs/fs</code></td>
+<td><code>FileSystem</code> 抽象服务（<code>ctx.fs</code>）、<code>FsError</code>/<code>FsTarget</code>/<code>FsWriteIntent</code> 词汇表、能力事件</td>
+</tr>
+<tr>
+<td>实现包</td>
+<td><code>fs-local</code> / <code>fs-sandbox</code> / <code>fs-e2b</code></td>
+<td>宿主机内核 / per-call 围栏 / 远端 E2B 世界</td>
+</tr>
+<tr>
+<td>策略包</td>
+<td><code>fs-observation-policy</code></td>
+<td>read-before-edit 版本守卫</td>
+</tr>
+<tr>
+<td>工具包</td>
+<td><code>tool-fs</code> / <code>tool-fs-search</code> / <code>tool-str-replace-editor</code></td>
+<td>模型面对接：schema、展示、沙箱升级编排</td>
+</tr>
+</tbody>
+</table>
+<p>推开到每个域（shell、subprocess、sandbox、storage、web、subagent、workflow…）都是同一结构。<strong>识别一个域 = 找到 <code>ctx.xxx</code> 注入点 + 它的 <code>*-local</code> 实现 + 它的 <code>tool-*</code> 消费方。</strong></p>
+<h3 id="append-only">模式二：日志即事实 —— append-only 事件源 + 派生一切</h3>
+<p>会话日志是唯一事实来源（第 3 章）。派生链：</p>
+<div class="codehilite"><pre><span></span><code>事件日志（turn/*, step/*, user/assistant/tool/*, request/*）
+  ├─ surface 折叠 → 模型可见消息历史
+  ├─ token-meter 折返 → token 用量与上下文压力
+  ├─ session-stats 折返 → 计数与墙钟时间
+  ├─ title 折叠 → 会话标题（findLast）
+  ├─ telemetry 投影 → OTel 记录
+  └─ replay → 确定性回归测试
+</code></pre></div>
+
+<p><strong>规则</strong>：写不改写；观察者订阅 <code>session/event</code> / 响应 <code>session/flush</code>；一切派生必须是纯折叠（同一输入同一输出），所以 replay 可以信任日志重放。</p>
+<h3 id="agent">模式三：作用域隔离 —— 一个进程里多个 agent 互不干扰</h3>
+<p><code>dsh-scope</code>（3.1）的 <code>ScopeKey</code> 对象身份 + 父子链：注册视图向下继承、事件准入向上延伸。全局注册默认对全可见，agent 内注册只对自己可见，agent 销毁时 scope 卸载即回滚。<strong>代价是注册必须走 <code>ScopedLayers.effect</code>（返回 disposer），这是所有 register/restrict/guard/section 的统一接口。</strong></p>
+<h3 id="cordis-mode">模式四：扩展点 = Cordis 事件 + mode —— 决策点全部可插拔</h3>
+<p>四种 mode 构成全部扩展语义：</p>
+<table>
+<thead>
+<tr>
+<th>mode</th>
+<th>语义</th>
+<th>代表事件</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>emit</td>
+<td>广播，不等待结果</td>
+<td><code>agent/created</code>、<code>agent/status</code>、<code>session/event</code></td>
+</tr>
+<tr>
+<td>waterfall</td>
+<td>返回值是下一个的输入，可改写</td>
+<td><code>agent/pre-step</code>、<code>agent/request</code>、<code>tools/pre-execute</code>、<code>system-prompt/assemble</code></td>
+</tr>
+<tr>
+<td>serial</td>
+<td>严格顺序，可 veto / 追加动作</td>
+<td><code>agent/turn-stopping</code></td>
+</tr>
+<tr>
+<td>parallel</td>
+<td>并行等待全部</td>
+<td><code>session/flush</code></td>
+</tr>
+</tbody>
+</table>
+<p>agent 生命周期的每个关键决策都是一个可踢的扩展点：<strong>step 进不进、请求怎么发、失败怎么恢复、回合何时关</strong>。插件的组合能力来自"谁都能监听，谁都能改写"。</p>
+<h3 id="profilebundlepatch">模式五：配置即代码 —— Profile/Bundle/Patch 补丁栈</h3>
+<p>一切能力是 profile 里的"行"（第 2 章）：bundle 层（base/web-app/headless）→ profile 用户层 → home 层 → <code>--patch</code> 覆盖。三个纪律：<strong>顺序不可破坏</strong>（越后越压）、<strong>补丁对象按次克隆</strong>（防热重载引用污染）、<strong>空根配置每次重写</strong>（防 Loader 写回烤进合成行）。能力不是 import 进来的，是作为一行行配置挂到树上的——这也是"插件卸载即回滚"的自然结果。</p>
+<h3 id="fail-closed">模式六：守卫严于放行 —— fail-closed 的全面纪律</h3>
+<p>最保守的假设贯穿全仓：</p>
+<ul>
+<li><strong>沙箱</strong>：landlock-run 的 ruleset 未强制 → 不 exec（fail-closed）；Windows ACL 后端"child is NEVER spawned unrestricted"；</li>
+<li><strong>工具守卫</strong>：guard 单调（只能拒绝不能强放行）；<code>run_code</code> 名字无条件保留；</li>
+<li><strong>隐私</strong>：<code>DSH_TELEMETRY_DISABLED</code> 任何非空值都关闭；anonymous-user-id 绝不从 hostname/网络派生；</li>
+<li><strong>数据</strong>：seed 事件逐条白名单校验、旧格式显式拒绝；附件字节级校验；</li>
+<li><strong>权限</strong>：tool 定义可见（catalog）≠ 可执行（authority 运行时校验）；</li>
+<li><strong>错误</strong>：拒绝原因以结构化错误码传给模型（<code>FS_SANDBOX_DENIED</code>、<code>TOOL_TIMEOUT</code>…），而非散文。</li>
+</ul>
+<h2 id="92">9.2 按图索骥：推荐阅读路径</h2>
+<p><strong>第一阶段（2 小时）</strong>：第 1 章 → 第 2.4.2 节（headless 最小驱动器）→ 第 3.6 节（ReactLoopAgent）。建立"最小可运行心智模型"。</p>
+<p><strong>第二阶段（半天）</strong>：第 3 章其余部分 + 第 4 章 llm/session 域。理解请求链路与持久化。</p>
+<p><strong>第三阶段（按需）</strong>：第 5 章（能力层，选自己关心的域）→ 第 6 章（客户端）→ 第 7 章（原生）。</p>
+<p><strong>验证理解的方式</strong>：读每一个 <code>ctx.xxx</code> 注入点，回答三个问题——①谁实现它？②谁消费它？③它的事件谁在听？能答上这三个问题，这个域就通了。</p>
+<h2 id="93">9.3 归档对照</h2>
+<p>本白皮书是 <code>DEEPSEEK_HARNESS_CODE_HANDBOOK.md</code>（单文件 Markdown 版）的结构化 HTML 深化版。两版均为 commit <code>99f6f02fec</code> 起生成；仓库根目录另有早期五份专题文档（PROJECT_MANUAL / STARTUP_SEQUENCE / SOURCE_READING / CORE_LIFECYCLE / CORE_CODE_LEVEL），内容已被本白皮书并入并超越。</p>
+<hr>
+<div style="display:flex;justify-content:space-between;font-size:.9rem">
+  <a href="08-engineering.html">← 第8章 工程化设施</a>
+  <span></span>
+</div>
+</main></div>
+</body>
+</html>

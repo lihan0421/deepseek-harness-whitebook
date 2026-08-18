@@ -1,0 +1,118 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>第7章 原生与 Python 层 · DeepSeek Harness 白皮书</title>
+<link rel="stylesheet" href="../styles.css">
+</head>
+<body>
+<nav class="topnav">
+  <a href="../index.html">🏠 首页</a>
+  <span class="crumb">第7章 · 原生与 Python 层</span>
+  <span style="flex:1"></span><a href="06-client.html">← 第6章 客户端、宿主、扩展与 SDK</a>
+  <span style="width:14px"></span><a href="08-engineering.html">第8章 工程化设施 →</a>
+</nav>
+<div class="container"><main class="page">
+<h1><span class="sec-no">第7章</span>原生与 Python 层</h1>
+<div class="small-note" style="margin-bottom:18px">landlock-run（C11 沙箱启动器）与 python SDK</div>
+<details class="tocbox" open><summary>本页目录</summary><ul><li class="toc-l1"><a href="#7-python">7. 原生与 Python 层</a></li></ul></details>
+<h1 id="7-python">7. 原生与 Python 层</h1>
+<h2 id="71-nativelandlock-run-self-restrict-then-exec-landlock">7.1 native/landlock-run —— self-restrict-then-exec 的 Landlock 启动器</h2>
+<p><code>native/landlock-run</code> 是独立的原生 workspace（<code>@deepseek-ai/node-addon-landlock-run-workspace</code>），Linux 构建产物是 N-API 原生插件（<code>packages/entry/src/main.c</code>，仅 298 行），通过 <code>node-addon-napi-rs</code> 的加载器以 <code>linux-x64</code> / <code>linux-arm64</code> 预编译形式分发。它的机制一句话可以概括：<strong>先自我限制，再 exec 被包装的命令</strong>——ruleset 在 <code>execve</code> 之后被继承，所以被包装的命令及其全部子进程都处于 Landlock 约束之下，而调用方进程自身不受影响。CLI 契约刻意镜像了 <code>bwrap</code> runner 的 argv 形状（<code>landlock-run [--ro &lt;path&gt;]... [--rw &lt;path&gt;]... -- &lt;argv&gt;...</code> 与 <code>landlock-run --probe</code>），使 executor 可以无缝把 sandbox 实现从 bubblewrap 换成内核原生 Landlock。</p>
+<p>C11 无库审计面是最值得注意的设计：Landlock 没有 libc 包装器，所以三个 syscall 号直接硬编码（<code>__NR_landlock_create_ruleset 444</code> / <code>add_rule 445</code> / <code>restrict_self 446</code>，post-2011 统一 syscall 表在所有架构上一致），路径解析、argv 解析、错误报告全部手写，依赖面为零：</p>
+<div class="codehilite"><pre><span></span><code><span class="cm">/* packages/entry/src/main.c — Landlock UAPI 本地定义，不依赖 &lt;linux/landlock.h&gt; */</span>
+<span class="k">struct</span><span class="w"> </span><span class="nc">landlock_path_beneath_attr</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="kt">uint64_t</span><span class="w"> </span><span class="n">allowed_access</span><span class="p">;</span>
+<span class="w">  </span><span class="kt">int32_t</span><span class="w"> </span><span class="n">parent_fd</span><span class="p">;</span>
+<span class="p">}</span><span class="w"> </span><span class="n">__attribute__</span><span class="p">((</span><span class="n">packed</span><span class="p">));</span>
+<span class="cp">#define LL_FS_REFER       (UINT64_C(1) &lt;&lt; 13) </span><span class="cm">/* ABI 2 */</span>
+<span class="cp">#define LL_FS_TRUNCATE    (UINT64_C(1) &lt;&lt; 14) </span><span class="cm">/* ABI 3 (ABI 4 只加了 TCP 位) */</span>
+<span class="cp">#define LL_FS_IOCTL_DEV   (UINT64_C(1) &lt;&lt; 15) </span><span class="cm">/* ABI 5 */</span>
+<span class="cp">#define MAX_ABI 5L</span>
+</code></pre></div>
+
+<p>fail-closed 纪律贯穿三处：① 内核不支持/禁用 Landlock 时（<code>ENOSYS</code>/<code>EOPNOTSUPP</code>）<strong>绝不无限制 exec</strong>，直接退出；② <code>--ro/--rw</code> 的根路径打不开时拒绝启动（"silently narrowing the granted set would be safe, but running with a profile the caller did not get is not worth the ambiguity"）；③ 所有启动器致命错误打印 <code>landlock-run: &lt;message&gt;</code> 并退出码 <strong>125</strong>——一个被包装命令几乎不会使用的码，executor 借此把"启动器失败"与"命令失败"区分开：</p>
+<div class="codehilite"><pre><span></span><code><span class="cm">/* packages/entry/src/main.c — restrict_self：ABI 协商 + no_new_privs + 施加规则集 */</span>
+<span class="k">static</span><span class="w"> </span><span class="kt">int</span><span class="w"> </span><span class="nf">restrict_self</span><span class="p">(</span><span class="k">const</span><span class="w"> </span><span class="k">struct</span><span class="w"> </span><span class="nc">cli</span><span class="w"> </span><span class="o">*</span><span class="n">cli</span><span class="p">,</span><span class="w"> </span><span class="kt">int</span><span class="w"> </span><span class="o">*</span><span class="n">partial</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="kt">long</span><span class="w"> </span><span class="n">abi</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">syscall</span><span class="p">(</span><span class="n">__NR_landlock_create_ruleset</span><span class="p">,</span><span class="w"> </span><span class="nb">NULL</span><span class="p">,</span><span class="w"> </span><span class="mi">0</span><span class="p">,</span><span class="w"> </span><span class="n">LANDLOCK_CREATE_RULESET_VERSION</span><span class="p">);</span>
+<span class="w">  </span><span class="k">if</span><span class="w"> </span><span class="p">(</span><span class="n">abi</span><span class="w"> </span><span class="o">&lt;</span><span class="w"> </span><span class="mi">0</span><span class="p">)</span><span class="w"> </span><span class="k">return</span><span class="w"> </span><span class="n">fail</span><span class="p">(</span><span class="n">NOT_ENFORCED_MESSAGE</span><span class="p">,</span><span class="w"> </span><span class="nb">NULL</span><span class="p">);</span><span class="w">   </span><span class="cm">/* fail CLOSED，绝不 exec 无限制 */</span>
+<span class="w">  </span><span class="o">*</span><span class="n">partial</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">abi</span><span class="w"> </span><span class="o">&lt;</span><span class="w"> </span><span class="n">MAX_ABI</span><span class="p">;</span>
+<span class="w">  </span><span class="kt">uint64_t</span><span class="w"> </span><span class="n">handled</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">fs_mask_for_abi</span><span class="p">(</span><span class="n">abi</span><span class="w"> </span><span class="o">&lt;</span><span class="w"> </span><span class="n">MAX_ABI</span><span class="w"> </span><span class="o">?</span><span class="w"> </span><span class="n">abi</span><span class="w"> </span><span class="o">:</span><span class="w"> </span><span class="n">MAX_ABI</span><span class="p">);</span>
+<span class="w">  </span><span class="p">...</span>
+<span class="w">  </span><span class="k">if</span><span class="w"> </span><span class="p">(</span><span class="n">prctl</span><span class="p">(</span><span class="n">PR_SET_NO_NEW_PRIVS</span><span class="p">,</span><span class="w"> </span><span class="mi">1</span><span class="p">,</span><span class="w"> </span><span class="mi">0</span><span class="p">,</span><span class="w"> </span><span class="mi">0</span><span class="p">,</span><span class="w"> </span><span class="mi">0</span><span class="p">)</span><span class="w"> </span><span class="o">!=</span><span class="w"> </span><span class="mi">0</span><span class="p">)</span><span class="w"> </span><span class="k">return</span><span class="w"> </span><span class="n">fail</span><span class="p">(</span><span class="s">&quot;landlock ruleset error&quot;</span><span class="p">,</span><span class="w"> </span><span class="n">strerror</span><span class="p">(</span><span class="n">errno</span><span class="p">));</span>
+<span class="w">  </span><span class="k">if</span><span class="w"> </span><span class="p">(</span><span class="n">syscall</span><span class="p">(</span><span class="n">__NR_landlock_restrict_self</span><span class="p">,</span><span class="w"> </span><span class="n">ruleset_fd</span><span class="p">,</span><span class="w"> </span><span class="mi">0</span><span class="p">)</span><span class="w"> </span><span class="o">!=</span><span class="w"> </span><span class="mi">0</span><span class="p">)</span><span class="w"> </span><span class="k">return</span><span class="w"> </span><span class="n">fail</span><span class="p">(...);</span>
+<span class="w">  </span><span class="k">return</span><span class="w"> </span><span class="mi">0</span><span class="p">;</span>
+<span class="p">}</span>
+</code></pre></div>
+
+<p><code>--probe</code> 是 executor 的功能探针：在一个短命进程里真实构建并施加"最大规则集"（对 <code>/</code> 只读），只有真正 restriction 成功了才回报 <code>landlock: fully enforced</code> / <code>landlock: partially enforced (older ABI)</code>——<code>--version</code> 式检查会漏过"有 syscall 但拒绝执行"的内核，实际限制是唯一诚实的信号。主流程在 <code>restrict_self</code> 成功后立即 <code>execvp(cli.command[0], cli.command)</code> 并只在此失败时返回错误。</p>
+<div class="fig"><p class="fig-title">landlock-run：自限制后 exec（ruleset 跨 execve 继承）</p><div class="dflow"><div class="dstep ds-a"><span class="ds-title">landlock-run --ro --rw -- <argv></span> --probe 探测内核强制情况</div></div><div class="dedge"><span class="el" style="border-top-color:var(--accent)"></span></div><div class="dflow"><div class="dstep ds-b"><span class="ds-title">安装 Landlock ruleset</span> 白名单语义：--ro 读+执行，--rw 全访问，其余全拒</div></div><div class="dedge"><span class="el" style="border-top-color:var(--accent)"></span></div><div class="dflow"><div class="dstep ds-c"><span class="ds-title">fail-closed 检查</span> ruleset 未强制 → 非零退出且不 exec</div></div><div class="dedge"><span class="el" style="border-top-color:var(--accent)"></span></div><div class="dflow"><div class="dstep ds-d"><span class="ds-title">exec 目标命令</span> ruleset 跨 execve 继承，子孙进程全部受限</div></div><div class="dedge"><span class="el" style="border-top-color:var(--accent)"></span></div></div>
+
+<h2 id="72-pythonsdk-harnessclient-json-rpc">7.2 python/sdk 的 HarnessClient —— 两线程 + 结算账本的同步 JSON-RPC 客户端</h2>
+<p><code>python/sdk/src/deepseek_harness/client.py</code> 是纯标准库实现的<strong>同步</strong> JSON-RPC 客户端：<code>subprocess.Popen</code> 拉起 SDK runtime 可执行文件，stdin 写请求、stdout 读响应、stderr 读诊断。线程模型围绕一个关键事实设计——<strong>queue.Queue 线程安全，所以请求方线程可以阻塞等自己的响应，reader 线程只负责往里放</strong>：</p>
+<div class="codehilite"><pre><span></span><code><span class="c1"># python/sdk/src/deepseek_harness/client.py</span>
+<span class="k">class</span><span class="w"> </span><span class="nc">HarnessClient</span><span class="p">:</span>
+    <span class="k">def</span><span class="w"> </span><span class="fm">__init__</span><span class="p">(</span><span class="bp">self</span><span class="p">,</span> <span class="n">config</span><span class="p">:</span> <span class="n">HarnessConfig</span> <span class="o">|</span> <span class="kc">None</span> <span class="o">=</span> <span class="kc">None</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="kc">None</span><span class="p">:</span>
+        <span class="bp">self</span><span class="o">.</span><span class="n">_lock</span> <span class="o">=</span> <span class="n">threading</span><span class="o">.</span><span class="n">Lock</span><span class="p">()</span>            <span class="c1"># 生命周期守卫：start/close 互斥</span>
+        <span class="bp">self</span><span class="o">.</span><span class="n">_write_lock</span> <span class="o">=</span> <span class="n">threading</span><span class="o">.</span><span class="n">Lock</span><span class="p">()</span>      <span class="c1"># 串行化 stdin 写入（整帧原子）</span>
+        <span class="bp">self</span><span class="o">.</span><span class="n">_responses</span><span class="p">:</span> <span class="nb">dict</span><span class="p">[</span><span class="nb">str</span><span class="p">,</span> <span class="n">queue</span><span class="o">.</span><span class="n">Queue</span><span class="p">[</span><span class="n">JsonValue</span> <span class="o">|</span> <span class="ne">BaseException</span><span class="p">]]</span> <span class="o">=</span> <span class="p">{}</span>  <span class="c1"># request_id → 等待队列</span>
+        <span class="bp">self</span><span class="o">.</span><span class="n">_session_parents</span><span class="p">:</span> <span class="nb">dict</span><span class="p">[</span><span class="nb">str</span><span class="p">,</span> <span class="nb">str</span><span class="p">]</span> <span class="o">=</span> <span class="p">{}</span>  <span class="c1"># 子会话 → 父会话（subagent 血统）</span>
+        <span class="bp">self</span><span class="o">.</span><span class="n">_reader_thread</span><span class="p">:</span> <span class="n">threading</span><span class="o">.</span><span class="n">Thread</span> <span class="o">|</span> <span class="kc">None</span> <span class="o">=</span> <span class="kc">None</span>
+        <span class="bp">self</span><span class="o">.</span><span class="n">_stderr_thread</span><span class="p">:</span> <span class="n">threading</span><span class="o">.</span><span class="n">Thread</span> <span class="o">|</span> <span class="kc">None</span> <span class="o">=</span> <span class="kc">None</span>
+</code></pre></div>
+
+<p><code>_responses</code> 是"inflight 结算账本"：<code>request()</code> 先注册 <code>request_id → Queue</code>，持 <code>_write_lock</code> 向 stdin 写一整帧，然后 <code>waiter.get()</code> 阻塞；<code>_reader_thread</code>（<code>dsh-runtime-reader</code>，daemon）解析一行 JSON，按 <code>id</code> 命中队列放入结果或异常并 <code>pop</code> 注销。<code>close()</code> 时 <code>_fail_waiters</code> 把所有悬挂队列注入 <code>TransportClosedError</code>，已注册的 <code>session/notification</code> 订阅经 <code>_notification_subscribers</code> 分发。<code>_session_parents</code> 支撑 subagent 血统：spawn 时记录 <code>child_id → parent_id</code>，会话状态查询沿父链上溯，客户端因此不需要维护会话树，只有一张扁平映射。</p>
+<p>三把锁的分工边界：<code>_write_lock</code> 保证<strong>请求帧不交错</strong>（多线程并发 <code>session_prompt</code> 不会写出半帧）；<code>_lock</code> 只保护生命周期（双线程同时 <code>start()</code> 只 spawn 一个进程）；reader 线程只写队列、请求线程只读队列，dict 访问全部落在单线程段内。整体是"无共享、传队列"的同步桥接模型。</p>
+<div class="fig"><p class="fig-title">Python SDK HarnessClient 线程模型（同步 API + 后台 reader）</p><div class='dstack'><div class="drow"><span class="dbox dbox-a"><span class="db-title">调用方线程</span><span class="db-sub">call() → 注册 id → 阻塞取 _responses[id]</span></span></div><div class="dedge"><span class="el" style="border-top-color:var(--accent)"></span><span class="elab">stdin 写入（_write_lock 保证消息原子）</span></div><div class="drow"><span class="dbox dbox-b"><span class="db-title">runtime 子进程</span><span class="db-sub">newline-delimited JSON-RPC 服务端</span></span></div><div class="dedge"><span class="el" style="border-top-color:var(--accent)"></span><span class="elab">stdout 读取</span></div><div class="drow"><span class="dbox dbox-c"><span class="db-title">reader 线程</span><span class="db-sub">按 id 分发响应 · 通知进订阅队列 · 事件流</span></span></div></div></div>
+
+<h2 id="73-apipy-sessionrun-final_response">7.3 api.py —— Session.run 与 final_response 派生</h2>
+<p><code>python/sdk/src/deepseek_harness/api.py</code> 把裸客户端包装成会话语义。<code>Session.run()</code> 的循环完全由通知流驱动：先 <code>subscribe_session_notifications</code> 建立订阅，发 <code>session_prompt</code>，然后<strong>等第一个 <code>agent/inbox/spliced</code> 回执</strong>（按 <code>message_id</code> 匹配插入的消息，证明输入已进入收件箱），再持续收集 <code>session.event</code> 直到收到 <code>session.status == idle</code>——idle 是 turn 结束的权威信号，不靠超时猜测：</p>
+<div class="codehilite"><pre><span></span><code><span class="c1"># python/sdk/src/deepseek_harness/api.py</span>
+            <span class="n">received</span> <span class="o">=</span> <span class="kc">False</span>
+            <span class="k">while</span> <span class="kc">True</span><span class="p">:</span>
+                <span class="n">notification</span> <span class="o">=</span> <span class="n">subscription</span><span class="o">.</span><span class="n">next</span><span class="p">()</span>
+                <span class="k">if</span> <span class="ow">not</span> <span class="n">received</span><span class="p">:</span>
+                    <span class="k">if</span> <span class="ow">not</span> <span class="n">_is_inbox_receipt</span><span class="p">(</span><span class="n">notification</span><span class="p">,</span> <span class="bp">self</span><span class="o">.</span><span class="n">id</span><span class="p">,</span> <span class="n">message_id</span><span class="p">):</span>
+                        <span class="k">continue</span>
+                    <span class="n">received</span> <span class="o">=</span> <span class="kc">True</span>
+                <span class="n">collect</span><span class="p">(</span><span class="n">notification</span><span class="p">)</span>
+                <span class="k">if</span> <span class="p">(</span><span class="n">notification</span><span class="o">.</span><span class="n">method</span> <span class="o">==</span> <span class="s2">&quot;session.status&quot;</span>
+                        <span class="ow">and</span> <span class="n">notification</span><span class="o">.</span><span class="n">payload</span><span class="o">.</span><span class="n">get</span><span class="p">(</span><span class="s2">&quot;sessionId&quot;</span><span class="p">)</span> <span class="o">==</span> <span class="bp">self</span><span class="o">.</span><span class="n">id</span>
+                        <span class="ow">and</span> <span class="n">notification</span><span class="o">.</span><span class="n">payload</span><span class="o">.</span><span class="n">get</span><span class="p">(</span><span class="s2">&quot;status&quot;</span><span class="p">)</span> <span class="o">==</span> <span class="s2">&quot;idle&quot;</span><span class="p">):</span>
+                    <span class="k">break</span>
+        <span class="k">return</span> <span class="n">RunResult</span><span class="p">(</span><span class="n">session_id</span><span class="o">=</span><span class="bp">self</span><span class="o">.</span><span class="n">id</span><span class="p">,</span>
+                         <span class="n">final_response</span><span class="o">=</span><span class="n">final_response</span><span class="p">(</span><span class="n">events</span><span class="p">),</span>
+                         <span class="n">finish_reason</span><span class="o">=</span><span class="n">finish_reason</span><span class="p">(</span><span class="n">events</span><span class="p">),</span> <span class="o">...</span><span class="p">)</span>
+</code></pre></div>
+
+<p><code>final_response</code> 是<strong>派生而非存储</strong>：倒序遍历事件流，取最后一个 <code>assistant/message</code> 事件中 content 里所有 <code>type == "text"</code> 块拼接——即"助手最后说出的话"：</p>
+<div class="codehilite"><pre><span></span><code><span class="k">def</span><span class="w"> </span><span class="nf">final_response</span><span class="p">(</span><span class="n">events</span><span class="p">:</span> <span class="nb">list</span><span class="p">[</span><span class="n">JsonObject</span><span class="p">])</span> <span class="o">-&gt;</span> <span class="nb">str</span><span class="p">:</span>
+    <span class="k">for</span> <span class="n">event</span> <span class="ow">in</span> <span class="nb">reversed</span><span class="p">(</span><span class="n">events</span><span class="p">):</span>
+        <span class="k">if</span> <span class="n">event</span><span class="o">.</span><span class="n">get</span><span class="p">(</span><span class="s2">&quot;type&quot;</span><span class="p">)</span> <span class="o">!=</span> <span class="s2">&quot;assistant/message&quot;</span><span class="p">:</span>
+            <span class="k">continue</span>
+        <span class="n">content</span> <span class="o">=</span> <span class="o">...</span>  <span class="c1"># data.message.content 或 data.content，须为 list</span>
+        <span class="n">parts</span> <span class="o">=</span> <span class="p">[</span><span class="nb">str</span><span class="p">(</span><span class="n">b</span><span class="o">.</span><span class="n">get</span><span class="p">(</span><span class="s2">&quot;text&quot;</span><span class="p">)</span> <span class="ow">or</span> <span class="s2">&quot;&quot;</span><span class="p">)</span> <span class="k">for</span> <span class="n">b</span> <span class="ow">in</span> <span class="n">content</span> <span class="k">if</span> <span class="nb">isinstance</span><span class="p">(</span><span class="n">b</span><span class="p">,</span> <span class="nb">dict</span><span class="p">)</span> <span class="ow">and</span> <span class="n">b</span><span class="o">.</span><span class="n">get</span><span class="p">(</span><span class="s2">&quot;type&quot;</span><span class="p">)</span> <span class="o">==</span> <span class="s2">&quot;text&quot;</span><span class="p">]</span>
+        <span class="k">return</span> <span class="s2">&quot;&quot;</span><span class="o">.</span><span class="n">join</span><span class="p">(</span><span class="n">parts</span><span class="p">)</span>
+    <span class="k">return</span> <span class="s2">&quot;&quot;</span>
+</code></pre></div>
+
+<p><code>finish_reason</code> 同理取最后一个 <code>turn/end</code> 的 <code>data.reason.kind</code>，缺字符串 kind 时抛 <code>SdkProtocolError</code>——派生失败必须响亮，不能静默返回 None。<code>models.py</code> 是一组小数据类：<code>Notification</code> / <code>IncomingRequest</code>（<code>@dataclass(slots=True)</code>）承载订阅分发的对象，<code>ServerInfo</code> / <code>InitializeResponse</code> 是 pydantic <code>BaseModel</code> 用于 <code>initialize</code> 握手校验。<code>errors.py</code> 是四层异常族：<code>HarnessError</code>（基类）→ <code>TransportClosedError</code> / <code>SdkProtocolError</code> / <code>JsonRpcError</code>，分别对应进程死亡、协议违约、对端错误帧。</p>
+<h2 id="74-pythonsdk-runtime-exe">7.4 python/sdk-runtime —— 单文件 exe 打包链路</h2>
+<p><code>python/sdk</code> 发布的是<strong>随附的 runtime 可执行文件</strong>而非解释器代码：<code>scripts/build-exe-for-python-sdk.ts</code> 用 <code>@yao-pkg/pkg@6.21.0</code> 的 <code>--sea</code> 单文件模式，把 <code>dsh-jsonrpc-agent-pkg</code> 这个纯依赖闭包打成 <code>dist-exe/dsh-jsonrpc-agent-pkg</code>（<code>DEFAULT_NODE_RANGE = 'node24'</code>——SEA 模式要求 Node ≥ 22）：</p>
+<div class="codehilite"><pre><span></span><code><span class="c1">// scripts/build-exe-for-python-sdk.ts —— 构建常量即部署契约</span>
+<span class="kd">const</span><span class="w"> </span><span class="nx">DEPLOY_ROOT_PACKAGE</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s1">&#39;dsh-jsonrpc-agent-pkg&#39;</span><span class="w">   </span><span class="c1">// 闭包清单：其依赖定义 exe 内容</span>
+<span class="kd">const</span><span class="w"> </span><span class="nx">ENTRY_BIN</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s1">&#39;node_modules/@deepseek-ai/dsh-sdk-jsonrpc-demo/lib/packaged-bin.js&#39;</span>
+<span class="kd">const</span><span class="w"> </span><span class="nx">PKG_SPEC</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s1">&#39;@yao-pkg/pkg@6.21.0&#39;</span><span class="w">                </span><span class="c1">// 钉死版本，可复现构建</span>
+<span class="kd">const</span><span class="w"> </span><span class="nx">PYTHON_RUNTIME_DIR</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s1">&#39;python/sdk-runtime/src/deepseek_harness_runtime/runtime&#39;</span>
+</code></pre></div>
+
+<p>关键点是 <strong>whole-tree assets</strong>：Cordis 的运行时裸包导入（<code>require('cordis')</code> 等）是 pkg 静态分析看不见的，所以先把 <code>node_modules</code> 闭包按清单整体搬进 staged 目录（symlink-free）再交给 pkg；<code>python/sdk-runtime/hatch_build.py</code>（hatchling build hook）与 <code>platforms.json</code> 协作，在隔离的 wheel 构建里校验 <code>tag → executable</code> 平台清单（win32_amd64 / darwin_arm64 / linux-x64 等）后随 wheel 分发，<code>HarnessClient._default_launch_args()</code> 按平台挑选对应可执行文件。构建/发布由 <code>python-release.yml</code> 与 <code>landlock-run-release.yml</code> 两条 CI 流水线把关（后者矩阵发布 linux-x64/arm64 预编译）。</p>
+<hr>
+<div style="display:flex;justify-content:space-between;font-size:.9rem">
+  <a href="06-client.html">← 第6章 客户端、宿主、扩展与 SDK</a>
+  <a href="08-engineering.html">第8章 工程化设施 →</a>
+</div>
+</main></div>
+</body>
+</html>

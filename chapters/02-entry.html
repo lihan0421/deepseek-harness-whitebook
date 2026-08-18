@@ -1,0 +1,437 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>第2章 工程入口与启动链路 · DeepSeek Harness 白皮书</title>
+<link rel="stylesheet" href="../styles.css">
+</head>
+<body>
+<nav class="topnav">
+  <a href="../index.html">🏠 首页</a>
+  <span class="crumb">第2章 · 工程入口与启动链路</span>
+  <span style="flex:1"></span><a href="01-overview.html">← 第1章 仓库总览：Agent Runtime 平台</a>
+  <span style="width:14px"></span><a href="03-core.html">第3章 packages/core：Agent Runtime 心脏 →</a>
+</nav>
+<div class="container"><main class="page">
+<h1><span class="sec-no">第2章</span>工程入口与启动链路</h1>
+<div class="small-note" style="margin-bottom:18px">apps/cli → profile-boot 补丁栈 → boot 挂载 → bundle 三件套</div>
+<details class="tocbox" open><summary>本页目录</summary><ul><li class="toc-l2"><a href="#20">2.0 先看全景：一次启动的六个阶段</a></li><li class="toc-l2"><a href="#21-bints">2.1 bin.ts：命令入口（全文走查）</a></li><li class="toc-l2"><a href="#22-profile-bootts">2.2 profile-boot.ts：补丁栈组装器</a></li><li class="toc-l2"><a href="#23-bootapp-boot">2.3 boot/app-boot：加载器与守卫</a></li><li class="toc-l2"><a href="#24-bundle-base-headless-web-app">2.4 bundle 层：base / headless / web-app</a></li><li class="toc-l2"><a href="#25-bootcmdline">2.5 boot/cmdline：不可变命令行交接</a></li><li class="toc-l2"><a href="#26">2.6 本章小结</a></li></ul></details>
+<blockquote>
+<p>本章把"一个 dsh 进程是怎么活起来的"完整走一遍：从 shell 里敲下 <code>dsh</code> 开始，到插件树挂载、信号接管、热重载就绪。所有路径都以 <code>apps/cli</code> 为入口，但 Web 与 Headless 外表共享同一条管线。</p>
+</blockquote>
+<h2 id="20">2.0 先看全景：一次启动的六个阶段</h2>
+<div class="fig"><p class="fig-title">dsh 启动时序（apps/cli → profile-boot）</p><div class="dflow"><div class="dstep ds-a"><span class="ds-title">bin.ts · parseDshArgs</span> readVersion() → mode=profile → 动态 import</div></div><div class="dedge"><span class="el" style="border-top-color:var(--accent)"></span></div><div class="dflow"><div class="dstep ds-b"><span class="ds-title">loadLayeredEnv('dsh')</span> 环境变量分层快照 LaunchEnvironmentSnapshot</div></div><div class="dedge"><span class="el" style="border-top-color:var(--accent)"></span></div><div class="dflow"><div class="dstep ds-b"><span class="ds-title">prepareProfile()</span> healProfilesModuleFallback → loadProfile → 重写 cordis.yml=[]</div></div><div class="dedge"><span class="el" style="border-top-color:var(--accent)"></span></div><div class="dflow"><div class="dstep ds-d"><span class="ds-title">composeProfile()</span> bundles + user layers + overlays + telemetry 开关</div></div><div class="dedge"><span class="el" style="border-top-color:var(--accent)"></span></div><div class="dflow"><div class="dstep ds-c"><span class="ds-title">boot() 挂载插件树</span> provide(launchEnv) · provideCmdline · fail-loud · 信号接管</div></div><div class="dedge"><span class="el" style="border-top-color:var(--accent)"></span></div><div class="dflow"><div class="dstep ds-e"><span class="ds-title">watchUserPatches + HMR</span> 配置级热重载（web 组合禁用模块级 hmr）</div></div><div class="dedge"><span class="el" style="border-top-color:var(--accent)"></span></div></div>
+
+<p>对照上图，六阶段的代码落点分别是：</p>
+<table>
+<thead>
+<tr>
+<th>阶段</th>
+<th>代码位置</th>
+<th>产物</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>1. 参数解析</td>
+<td><code>apps/cli/src/args.ts</code> → <code>parseDshArgs</code></td>
+<td>Invocation（mode/profile/patches/args）</td>
+</tr>
+<tr>
+<td>2. 环境分层</td>
+<td><code>boot/app-boot</code> → <code>loadLayeredEnv('dsh')</code></td>
+<td>LaunchEnvironmentSnapshot</td>
+</tr>
+<tr>
+<td>3. profile 解析</td>
+<td><code>apps/cli/src/profile-boot.ts</code> → <code>prepareProfile</code></td>
+<td>Profile + 空根 cordis.yml</td>
+</tr>
+<tr>
+<td>4. 补丁合成</td>
+<td><code>composeProfile</code></td>
+<td>PatchOptions[] 序列 + rows 索引</td>
+</tr>
+<tr>
+<td>5. 树挂载</td>
+<td><code>boot()</code> → Cordis Loader</td>
+<td>活的 Context（ctx）</td>
+</tr>
+<tr>
+<td>6. 存活期</td>
+<td><code>runProfile</code> 尾部</td>
+<td>信号接管 + fail-loud + 配置 HMR</td>
+</tr>
+</tbody>
+</table>
+<h2 id="21-bints">2.1 bin.ts：命令入口（全文走查）</h2>
+<p>代码路径：<code>apps/cli/src/bin.ts</code>（53 行）</p>
+<div class="codehilite"><pre><span></span><code><span class="ch">#!/usr/bin/env node</span>
+<span class="cm">/**</span>
+<span class="cm"> * dsh — command-line entry. Dynamic imports per mode keep unrelated modes out</span>
+<span class="cm"> * of each dispatch path; the adapter prints and exits for</span>
+<span class="cm"> * `--help`/`--version`/a parse error, so only a valid mode reaches the switch.</span>
+<span class="cm"> * @module @deepseek-ai/dsh/bin</span>
+<span class="cm"> */</span>
+
+<span class="k">import</span><span class="w"> </span><span class="p">{</span><span class="w"> </span><span class="nx">readFileSync</span><span class="w"> </span><span class="p">}</span><span class="w"> </span><span class="kr">from</span><span class="w"> </span><span class="s1">&#39;node:fs&#39;</span>
+<span class="k">import</span><span class="w"> </span><span class="p">{</span><span class="w"> </span><span class="nx">fileURLToPath</span><span class="w"> </span><span class="p">}</span><span class="w"> </span><span class="kr">from</span><span class="w"> </span><span class="s1">&#39;node:url&#39;</span>
+<span class="k">import</span><span class="w"> </span><span class="p">{</span><span class="w"> </span><span class="nx">loadLayeredEnv</span><span class="w"> </span><span class="p">}</span><span class="w"> </span><span class="kr">from</span><span class="w"> </span><span class="s1">&#39;@deepseek-ai/dsh-app-boot&#39;</span>
+<span class="k">import</span><span class="w"> </span><span class="p">{</span><span class="w"> </span><span class="nx">parseDshArgs</span><span class="w"> </span><span class="p">}</span><span class="w"> </span><span class="kr">from</span><span class="w"> </span><span class="s1">&#39;./args.ts&#39;</span>
+
+<span class="c1">// Both the source tree (apps/cli/src) and the bundled bin (apps/cli/lib) sit</span>
+<span class="c1">// one directory under apps/cli, so the checked-in manifest resolves with the</span>
+<span class="c1">// same relative hop from either artifact.</span>
+<span class="kd">function</span><span class="w"> </span><span class="nx">readVersion</span><span class="p">()</span><span class="o">:</span><span class="w"> </span><span class="kt">string</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="kd">const</span><span class="w"> </span><span class="nx">manifest</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="nb">JSON</span><span class="p">.</span><span class="nx">parse</span><span class="p">(</span>
+<span class="w">    </span><span class="nx">readFileSync</span><span class="p">(</span><span class="nx">fileURLToPath</span><span class="p">(</span><span class="ow">new</span><span class="w"> </span><span class="nx">URL</span><span class="p">(</span><span class="s1">&#39;../package.json&#39;</span><span class="p">,</span><span class="w"> </span><span class="k">import</span><span class="p">.</span><span class="nx">meta</span><span class="p">.</span><span class="nx">url</span><span class="p">)),</span><span class="w"> </span><span class="s1">&#39;utf8&#39;</span><span class="p">),</span>
+<span class="w">  </span><span class="p">)</span><span class="w"> </span><span class="kr">as</span><span class="w"> </span><span class="p">{</span><span class="w"> </span><span class="nx">version?</span><span class="o">:</span><span class="w"> </span><span class="kt">unknown</span><span class="w"> </span><span class="p">}</span>
+<span class="w">  </span><span class="k">return</span><span class="w"> </span><span class="ow">typeof</span><span class="w"> </span><span class="nx">manifest</span><span class="p">.</span><span class="nx">version</span><span class="w"> </span><span class="o">===</span><span class="w"> </span><span class="s1">&#39;string&#39;</span><span class="w"> </span><span class="o">?</span><span class="w"> </span><span class="nx">manifest</span><span class="p">.</span><span class="nx">version</span><span class="w"> </span><span class="o">:</span><span class="w"> </span><span class="s1">&#39;0.0.0&#39;</span>
+<span class="p">}</span>
+
+<span class="kd">const</span><span class="w"> </span><span class="nx">invocation</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="nx">parseDshArgs</span><span class="p">(</span><span class="nx">process</span><span class="p">.</span><span class="nx">argv</span><span class="p">.</span><span class="nx">slice</span><span class="p">(</span><span class="mf">2</span><span class="p">),</span><span class="w"> </span><span class="nx">readVersion</span><span class="p">())</span>
+
+<span class="k">switch</span><span class="w"> </span><span class="p">(</span><span class="nx">invocation</span><span class="p">.</span><span class="nx">mode</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="k">case</span><span class="w"> </span><span class="s1">&#39;profile&#39;</span><span class="o">:</span><span class="w"> </span><span class="p">{</span>
+<span class="w">    </span><span class="kd">const</span><span class="w"> </span><span class="p">{</span><span class="w"> </span><span class="nx">runProfile</span><span class="w"> </span><span class="p">}</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="k">await</span><span class="w"> </span><span class="k">import</span><span class="p">(</span><span class="s1">&#39;./profile-boot.ts&#39;</span><span class="p">)</span>
+<span class="w">    </span><span class="k">await</span><span class="w"> </span><span class="nx">runProfile</span><span class="p">({</span>
+<span class="w">      </span><span class="nx">environment</span><span class="o">:</span><span class="w"> </span><span class="kt">loadLayeredEnv</span><span class="p">(</span><span class="s1">&#39;dsh&#39;</span><span class="p">),</span>
+<span class="w">      </span><span class="nx">profile</span><span class="o">:</span><span class="w"> </span><span class="kt">invocation.profile</span><span class="p">,</span>
+<span class="w">      </span><span class="nx">patchFiles</span><span class="o">:</span><span class="w"> </span><span class="kt">invocation.patches</span><span class="p">,</span>
+<span class="w">      </span><span class="nx">args</span><span class="o">:</span><span class="w"> </span><span class="kt">invocation.args</span><span class="p">,</span>
+<span class="w">    </span><span class="p">})</span>
+<span class="w">    </span><span class="k">break</span>
+<span class="w">  </span><span class="p">}</span>
+<span class="w">  </span><span class="k">case</span><span class="w"> </span><span class="s1">&#39;plugin&#39;</span><span class="o">:</span><span class="w"> </span><span class="p">{</span>
+<span class="w">    </span><span class="kd">const</span><span class="w"> </span><span class="p">{</span><span class="w"> </span><span class="nx">runPlugin</span><span class="w"> </span><span class="p">}</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="k">await</span><span class="w"> </span><span class="k">import</span><span class="p">(</span><span class="s1">&#39;./plugin.ts&#39;</span><span class="p">)</span>
+<span class="w">    </span><span class="nx">process</span><span class="p">.</span><span class="nx">exit</span><span class="p">(</span><span class="nx">runPlugin</span><span class="p">(</span><span class="nx">invocation</span><span class="p">.</span><span class="nx">profile</span><span class="p">,</span><span class="w"> </span><span class="nx">invocation</span><span class="p">.</span><span class="nx">args</span><span class="p">))</span>
+<span class="w">    </span><span class="k">break</span>
+<span class="w">  </span><span class="p">}</span>
+<span class="w">  </span><span class="k">case</span><span class="w"> </span><span class="s1">&#39;dump-config&#39;</span><span class="o">:</span><span class="w"> </span><span class="p">{</span>
+<span class="w">    </span><span class="kd">const</span><span class="w"> </span><span class="p">{</span><span class="w"> </span><span class="nx">runDumpConfig</span><span class="w"> </span><span class="p">}</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="k">await</span><span class="w"> </span><span class="k">import</span><span class="p">(</span><span class="s1">&#39;./dump-config.ts&#39;</span><span class="p">)</span>
+<span class="w">    </span><span class="nx">runDumpConfig</span><span class="p">(</span><span class="nx">invocation</span><span class="p">.</span><span class="nx">profile</span><span class="p">,</span><span class="w"> </span><span class="nx">invocation</span><span class="p">.</span><span class="nx">defaultOnly</span><span class="p">,</span><span class="w"> </span><span class="nx">invocation</span><span class="p">.</span><span class="nx">patches</span><span class="p">)</span>
+<span class="w">    </span><span class="k">break</span>
+<span class="w">  </span><span class="p">}</span>
+<span class="w">  </span><span class="nx">default</span><span class="o">:</span>
+<span class="w">    </span><span class="kt">invocation</span><span class="w"> </span><span class="nx">satisfies</span><span class="w"> </span><span class="nx">never</span>
+<span class="w">    </span><span class="k">throw</span><span class="w"> </span><span class="ow">new</span><span class="w"> </span><span class="ne">Error</span><span class="p">(</span><span class="sb">`dsh: unhandled invocation mode </span><span class="si">${</span><span class="nb">JSON</span><span class="p">.</span><span class="nx">stringify</span><span class="p">(</span><span class="nx">invocation</span><span class="p">)</span><span class="si">}</span><span class="sb">`</span><span class="p">)</span>
+<span class="p">}</span>
+</code></pre></div>
+
+<p><strong>逐段讲解</strong>：</p>
+<ol>
+<li>
+<p><strong><code>readVersion()</code> 的双形态定位</strong>：<code>import.meta.url</code> 在源码形态下是 <code>apps/cli/src/</code>、打包形态下是 <code>apps/cli/lib/</code>，两者到 <code>apps/cli/package.json</code> 都是<strong>恰好一跳</strong>（<code>../package.json</code>）。同一份代码不需要为"dev vs 发布"写两个版本读取路径——这是打包设计的一个细节红利。</p>
+</li>
+<li>
+<p><strong>动态 import 是"模式分诊"</strong>：三种 mode 各自 <code>await import(...)</code> 对应模块，不相干的代码不进内存也不进执行路径。<code>--help</code>/<code>--version</code>/参数错误由 arg parser 直接打印并退出，因此 switch 里不会出现无效 mode——<code>default</code> 分支的 <code>invocation satisfies never</code> 是类型层面的穷尽检查（TS 4.9+ 的 satisfies），配合运行时 throw 形成双保险。</p>
+</li>
+<li>
+<p><strong><code>loadLayeredEnv('dsh')</code> 在解析后立刻执行</strong>：环境快照在<strong>任何插件挂载前</strong>就已冻结，之后所有插件通过 <code>ctx.get(DSH_LAUNCH_ENVIRONMENT_KEY)</code> 读取同一来源——"哪一层提供了哪个值"（launcher 显式 env / .env 文件 / 程序默认）被完整记录，便于可复现排障。</p>
+</li>
+<li>
+<p><strong><code>invocation.args</code> 与 dsh flag 分离</strong>：<code>args</code> 是加在 mode 之后、属于 app 自身的参数；它不参与 profile 合成，而是通过 <code>ctx.cmdlineArgs</code> 交给插件树（见 2.5）。这样 <code>dsh</code> 的 flag 语义与"被驱动的应用"的参数语义完全解耦。</p>
+</li>
+</ol>
+<h2 id="22-profile-bootts">2.2 profile-boot.ts：补丁栈组装器</h2>
+<p>代码路径：<code>apps/cli/src/profile-boot.ts</code>（300 行）。三个核心函数逐个看。</p>
+<h3 id="221-prepareprofile">2.2.1 prepareProfile：修复模块回退 + 重写空根</h3>
+<div class="codehilite"><pre><span></span><code><span class="k">export</span><span class="w"> </span><span class="kd">function</span><span class="w"> </span><span class="nx">prepareProfile</span><span class="p">(</span><span class="nx">name</span><span class="o">:</span><span class="w"> </span><span class="kt">string</span><span class="p">,</span><span class="w"> </span><span class="nx">userLayer</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="kc">true</span><span class="p">)</span><span class="o">:</span><span class="w"> </span><span class="nx">Profile</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="nx">healProfilesModuleFallback</span><span class="p">(</span><span class="nx">INSTALL_ANCHOR</span><span class="p">)</span>
+<span class="w">  </span><span class="kd">const</span><span class="w"> </span><span class="nx">profile</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="nx">loadProfile</span><span class="p">(</span><span class="nx">NAME</span><span class="p">,</span><span class="w"> </span><span class="nx">name</span><span class="p">,</span><span class="w"> </span><span class="nx">INSTALL_ANCHOR</span><span class="p">,</span><span class="w"> </span><span class="kc">undefined</span><span class="p">,</span><span class="w"> </span><span class="p">{</span><span class="w"> </span><span class="nx">userLayer</span><span class="w"> </span><span class="p">})</span>
+<span class="w">  </span><span class="nx">writeFileSync</span><span class="p">(</span><span class="nx">join</span><span class="p">(</span><span class="nx">profile</span><span class="p">.</span><span class="nx">dir</span><span class="p">,</span><span class="w"> </span><span class="nx">PROFILE_ROOT_FILENAME</span><span class="p">),</span><span class="w"> </span><span class="nx">PROFILE_ROOT_CONFIG</span><span class="p">)</span>
+<span class="w">  </span><span class="k">return</span><span class="w"> </span><span class="nx">profile</span>
+<span class="p">}</span>
+</code></pre></div>
+
+<p><code>PROFILE_ROOT_CONFIG</code> 的内容值得原样看一遍：</p>
+<div class="codehilite"><pre><span></span><code><span class="cm">/** The empty root entry list every profile tree patches over. */</span>
+<span class="kd">const</span><span class="w"> </span><span class="nx">PROFILE_ROOT_CONFIG</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="sb">`# dsh profile root — an empty entry list. The tree is composed as patches:</span>
+<span class="sb"># each bundle in package.json&#39;s dsh.profile.bundles, then cordis.patch.yml, then any</span>
+<span class="sb"># --patch overlays. Edit cordis.patch.yml, not this file.</span>
+<span class="sb">[]</span>
+<span class="sb">`</span>
+</code></pre></div>
+
+<p><strong>为什么每次启动都要重写这个文件？</strong> 注释里写得很明白：整个组合都是补丁层，而 vendored Loader 的<strong>树写回</strong>（一个插件自我 dispose 时会持久化当前树）可能把合成后的行烤进这个文件——那就等于下次启动时把每个 bundle 的插行再重复一遍。文件存在只是因为 Loader 需要一个真实的 include 根来锚定 <code>baseUrl</code>（profile 目录），配置导出（dump-config）也锚在同一文件，保证两者在完全相同的基线上合成。</p>
+<h3 id="222-composeprofile">2.2.2 composeProfile：四层补丁的叠加</h3>
+<div class="codehilite"><pre><span></span><code><span class="kd">function</span><span class="w"> </span><span class="nx">composeProfile</span><span class="p">(</span><span class="nx">name</span><span class="p">,</span><span class="w"> </span><span class="nx">patchFiles</span><span class="p">)</span><span class="o">:</span><span class="w"> </span><span class="nx">ComposedProfile</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="kd">const</span><span class="w"> </span><span class="nx">profile</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="nx">prepareProfile</span><span class="p">(</span><span class="nx">name</span><span class="p">)</span>
+<span class="w">  </span><span class="kd">const</span><span class="w"> </span><span class="nx">homePatches</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="nx">loadOptionalPatches</span><span class="p">(</span><span class="nx">NAME</span><span class="p">,</span><span class="w"> </span><span class="nx">homePatchPath</span><span class="p">())</span><span class="w"> </span><span class="o">??</span><span class="w"> </span><span class="p">[]</span>
+<span class="w">  </span><span class="kd">const</span><span class="w"> </span><span class="nx">overlays</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="nx">patchFiles</span><span class="p">.</span><span class="nx">flatMap</span><span class="p">(</span><span class="nx">file</span><span class="w"> </span><span class="p">=&gt;</span><span class="w"> </span><span class="nx">loadOverlayPatches</span><span class="p">(</span><span class="nx">NAME</span><span class="p">,</span><span class="w"> </span><span class="nx">resolve</span><span class="p">(</span><span class="nx">file</span><span class="p">)))</span>
+<span class="w">  </span><span class="kd">const</span><span class="w"> </span><span class="nx">bundlePatches</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="nx">profile</span><span class="p">.</span><span class="nx">layers</span><span class="p">.</span><span class="nx">flatMap</span><span class="p">(</span><span class="nx">layer</span><span class="w"> </span><span class="p">=&gt;</span><span class="w"> </span><span class="nx">layer</span><span class="p">.</span><span class="nx">patches</span><span class="p">)</span>
+<span class="w">  </span><span class="kd">const</span><span class="w"> </span><span class="nx">rows</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="ow">new</span><span class="w"> </span><span class="nb">Map</span><span class="o">&lt;</span><span class="kt">string</span><span class="p">,</span><span class="w"> </span><span class="nx">EntryOptions</span><span class="o">&gt;</span><span class="p">()</span>
+<span class="w">  </span><span class="k">for</span><span class="w"> </span><span class="p">(</span><span class="kd">const</span><span class="w"> </span><span class="nx">row</span><span class="w"> </span><span class="k">of</span><span class="w"> </span><span class="nx">composeEntries</span><span class="p">([</span><span class="nx">bundlePatches</span><span class="p">,</span><span class="w"> </span><span class="nx">profile</span><span class="p">.</span><span class="nx">patches</span><span class="p">,</span><span class="w"> </span><span class="nx">homePatches</span><span class="p">,</span><span class="w"> </span><span class="nx">overlays</span><span class="p">]))</span><span class="w"> </span><span class="p">{</span>
+<span class="w">    </span><span class="k">if</span><span class="w"> </span><span class="p">(</span><span class="ow">typeof</span><span class="w"> </span><span class="nx">row</span><span class="p">.</span><span class="nx">id</span><span class="w"> </span><span class="o">===</span><span class="w"> </span><span class="s1">&#39;string&#39;</span><span class="p">)</span><span class="w"> </span><span class="nx">rows</span><span class="p">.</span><span class="nx">set</span><span class="p">(</span><span class="nx">row</span><span class="p">.</span><span class="nx">id</span><span class="p">,</span><span class="w"> </span><span class="nx">row</span><span class="p">)</span>
+<span class="w">  </span><span class="p">}</span>
+<span class="w">  </span><span class="kd">const</span><span class="w"> </span><span class="nx">composedOverlays</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="p">[...</span><span class="nx">overlays</span><span class="p">]</span>
+<span class="w">  </span><span class="c1">// SHIPPED root：应用自带预设，只有本应用能解析（源码/打包双形态同在 app 配置旁）</span>
+<span class="w">  </span><span class="k">if</span><span class="w"> </span><span class="p">(</span><span class="nx">rows</span><span class="p">.</span><span class="nx">has</span><span class="p">(</span><span class="s1">&#39;agent-presets&#39;</span><span class="p">))</span><span class="w"> </span><span class="p">{</span>
+<span class="w">    </span><span class="nx">composedOverlays</span><span class="p">.</span><span class="nx">push</span><span class="p">({</span>
+<span class="w">      </span><span class="nx">id</span><span class="o">:</span><span class="w"> </span><span class="s1">&#39;agent-presets&#39;</span><span class="p">,</span>
+<span class="w">      </span><span class="nx">config</span><span class="o">:</span><span class="w"> </span><span class="p">{</span>
+<span class="w">        </span><span class="p">...(</span><span class="nx">rows</span><span class="p">.</span><span class="nx">get</span><span class="p">(</span><span class="s1">&#39;agent-presets&#39;</span><span class="p">)</span><span class="o">?</span><span class="p">.</span><span class="nx">config</span><span class="w"> </span><span class="o">??</span><span class="w"> </span><span class="p">{})</span><span class="w"> </span><span class="kr">as</span><span class="w"> </span><span class="nx">Record</span><span class="o">&lt;</span><span class="kt">string</span><span class="p">,</span><span class="w"> </span><span class="nx">unknown</span><span class="o">&gt;</span><span class="p">,</span>
+<span class="w">        </span><span class="nx">roots</span><span class="o">:</span><span class="w"> </span><span class="p">[{</span><span class="w"> </span><span class="nx">path</span><span class="o">:</span><span class="w"> </span><span class="kt">SHIPPED_PRESET_ROOT</span><span class="p">,</span><span class="w"> </span><span class="nx">trust</span><span class="o">:</span><span class="w"> </span><span class="s1">&#39;system&#39;</span><span class="w"> </span><span class="p">}],</span>
+<span class="w">      </span><span class="p">},</span>
+<span class="w">    </span><span class="p">})</span>
+<span class="w">  </span><span class="p">}</span>
+<span class="w">  </span><span class="kd">const</span><span class="w"> </span><span class="nx">telemetryPatch</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="nx">resolveTelemetryPatch</span><span class="p">(</span><span class="nx">process</span><span class="p">.</span><span class="nx">env</span><span class="p">.</span><span class="nx">DSH_TELEMETRY_DISABLED</span><span class="p">,</span><span class="w"> </span><span class="nx">rows</span><span class="p">.</span><span class="nx">has</span><span class="p">(</span><span class="nx">TELEMETRY_ROW_ID</span><span class="p">))</span>
+<span class="w">  </span><span class="k">if</span><span class="w"> </span><span class="p">(</span><span class="nx">telemetryPatch</span><span class="w"> </span><span class="o">!==</span><span class="w"> </span><span class="kc">undefined</span><span class="p">)</span><span class="w"> </span><span class="nx">composedOverlays</span><span class="p">.</span><span class="nx">push</span><span class="p">(</span><span class="nx">telemetryPatch</span><span class="p">)</span>
+<span class="w">  </span><span class="k">return</span><span class="w"> </span><span class="p">{</span><span class="w"> </span><span class="nx">profile</span><span class="p">,</span><span class="w"> </span><span class="nx">bundlePatches</span><span class="p">,</span><span class="w"> </span><span class="nx">homePatches</span><span class="p">,</span><span class="w"> </span><span class="nx">overlays</span><span class="o">:</span><span class="w"> </span><span class="kt">composedOverlays</span><span class="p">,</span><span class="w"> </span><span class="nx">rows</span><span class="w"> </span><span class="p">}</span>
+<span class="p">}</span>
+</code></pre></div>
+
+<p><strong>四条补丁层的顺序语义</strong>（越后越"压"在上面）：</p>
+<ol>
+<li><code>bundlePatches</code>：<code>dsh.profile.bundles</code> 里每层的补丁，按声明顺序展平（base 一定是第一层）；</li>
+<li><code>profile.patches</code>：profile 自己的 <code>cordis.patch.yml</code>；</li>
+<li><code>homePatches</code>：<code>$DSH_HOME/cordis.patch.yml</code>——<strong>机器级</strong>偏好，对每个 profile 生效，所以排位高于 profile 层；</li>
+<li><code>overlays</code>：<code>--patch</code> 显式覆盖 + agent-presets shipped root + 遥测开关。</li>
+</ol>
+<p><code>resolveTelemetryPatch</code> 的"开关语义"本身就是个安全设计：</p>
+<div class="codehilite"><pre><span></span><code><span class="k">export</span><span class="w"> </span><span class="kd">function</span><span class="w"> </span><span class="nx">resolveTelemetryPatch</span><span class="p">(</span><span class="nx">disabledEnv</span><span class="o">:</span><span class="w"> </span><span class="kt">string</span><span class="w"> </span><span class="o">|</span><span class="w"> </span><span class="kc">undefined</span><span class="p">,</span><span class="w"> </span><span class="nx">hasRow</span><span class="o">:</span><span class="w"> </span><span class="kt">boolean</span><span class="p">)</span><span class="o">:</span><span class="w"> </span><span class="nx">PatchOptions</span><span class="w"> </span><span class="o">|</span><span class="w"> </span><span class="kc">undefined</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="k">if</span><span class="w"> </span><span class="p">((</span><span class="nx">disabledEnv</span><span class="w"> </span><span class="o">??</span><span class="w"> </span><span class="s1">&#39;&#39;</span><span class="p">)</span><span class="w"> </span><span class="o">===</span><span class="w"> </span><span class="s1">&#39;&#39;</span><span class="w"> </span><span class="o">||</span><span class="w"> </span><span class="o">!</span><span class="nx">hasRow</span><span class="p">)</span><span class="w"> </span><span class="k">return</span><span class="w"> </span><span class="kc">undefined</span>
+<span class="w">  </span><span class="k">return</span><span class="w"> </span><span class="p">{</span><span class="w"> </span><span class="nx">id</span><span class="o">:</span><span class="w"> </span><span class="kt">TELEMETRY_ROW_ID</span><span class="p">,</span><span class="w"> </span><span class="nx">disabled</span><span class="o">:</span><span class="w"> </span><span class="kt">true</span><span class="w"> </span><span class="p">}</span>
+<span class="p">}</span>
+</code></pre></div>
+
+<p><strong>讲解</strong>：<code>DSH_TELEMETRY_DISABLED</code> <strong>任何非空值（包括字面量 <code>'0'</code> 和 <code>'false'</code>）都视为关闭</strong>——隐私开关宁可误关不可误开。另外注意 <code>hasRow</code> 参数：如果组合里根本没有遥测行（自定义 profile 不装遥测插件），就不生成补丁——开关不产生副作用。它返回的是一个 <code>{id, disabled: true}</code> 的<strong>补丁对象</strong>，由 Loader 把该行标记为禁用。</p>
+<h3 id="223-runprofile">2.2.3 runProfile：启动窗的信号与并发</h3>
+<div class="codehilite"><pre><span></span><code><span class="k">export</span><span class="w"> </span><span class="k">async</span><span class="w"> </span><span class="kd">function</span><span class="w"> </span><span class="nx">runProfile</span><span class="p">(</span><span class="nx">options</span><span class="o">:</span><span class="w"> </span><span class="kt">RunProfileOptions</span><span class="p">)</span><span class="o">:</span><span class="w"> </span><span class="nb">Promise</span><span class="o">&lt;</span><span class="p">{</span><span class="w"> </span><span class="nx">ctx</span><span class="o">:</span><span class="w"> </span><span class="kt">Context</span><span class="p">;</span><span class="w"> </span><span class="nx">shutdown</span><span class="o">:</span><span class="w"> </span><span class="kt">ProcessShutdown</span><span class="w"> </span><span class="p">}</span><span class="o">&gt;</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="kd">const</span><span class="w"> </span><span class="nx">composed</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="nx">composeProfile</span><span class="p">(</span><span class="nx">options</span><span class="p">.</span><span class="nx">profile</span><span class="p">,</span><span class="w"> </span><span class="nx">options</span><span class="p">.</span><span class="nx">patchFiles</span><span class="p">)</span>
+<span class="w">  </span><span class="kd">const</span><span class="w"> </span><span class="nx">app</span><span class="o">:</span><span class="w"> </span><span class="p">{</span><span class="w"> </span><span class="nx">current?</span><span class="o">:</span><span class="w"> </span><span class="kt">Context</span><span class="w"> </span><span class="p">}</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="p">{}</span>
+<span class="w">  </span><span class="kd">const</span><span class="w"> </span><span class="nx">shutdown</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="nx">createProcessShutdown</span><span class="p">(</span><span class="k">async</span><span class="w"> </span><span class="p">()</span><span class="w"> </span><span class="p">=&gt;</span><span class="w"> </span><span class="p">{</span><span class="w"> </span><span class="k">await</span><span class="w"> </span><span class="nx">app</span><span class="p">.</span><span class="nx">current</span><span class="o">?</span><span class="p">.</span><span class="nx">fiber</span><span class="p">.</span><span class="nx">dispose</span><span class="p">()</span><span class="w"> </span><span class="p">})</span>
+<span class="w">  </span><span class="kd">const</span><span class="w"> </span><span class="nx">signalShutdown</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="ow">new</span><span class="w"> </span><span class="nx">AbortController</span><span class="p">()</span>
+<span class="w">  </span><span class="kd">const</span><span class="w"> </span><span class="nx">interrupt</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="p">(</span><span class="nx">code</span><span class="o">:</span><span class="w"> </span><span class="kt">number</span><span class="p">)</span><span class="o">:</span><span class="w"> </span><span class="ow">void</span><span class="w"> </span><span class="p">=&gt;</span><span class="w"> </span><span class="p">{</span>
+<span class="w">    </span><span class="nx">signalShutdown</span><span class="p">.</span><span class="nx">abort</span><span class="p">()</span>
+<span class="w">    </span><span class="nx">shutdown</span><span class="p">.</span><span class="nx">interrupt</span><span class="p">(</span><span class="nx">code</span><span class="p">)</span>
+<span class="w">  </span><span class="p">}</span>
+<span class="w">  </span><span class="c1">// 注释原文：Signals own teardown throughout the startup window, not only after boot()</span>
+<span class="w">  </span><span class="c1">// settles: an inserted provider can publish before sibling rows finish mounting.</span>
+<span class="w">  </span><span class="nx">process</span><span class="p">.</span><span class="nx">on</span><span class="p">(</span><span class="s1">&#39;SIGTERM&#39;</span><span class="p">,</span><span class="w"> </span><span class="p">()</span><span class="w"> </span><span class="p">=&gt;</span><span class="w"> </span><span class="p">{</span><span class="w"> </span><span class="nx">interrupt</span><span class="p">(</span><span class="mf">0</span><span class="p">)</span><span class="w"> </span><span class="p">})</span>
+<span class="w">  </span><span class="nx">process</span><span class="p">.</span><span class="nx">on</span><span class="p">(</span><span class="s1">&#39;SIGINT&#39;</span><span class="p">,</span><span class="w"> </span><span class="p">()</span><span class="w"> </span><span class="p">=&gt;</span><span class="w"> </span><span class="p">{</span><span class="w"> </span><span class="nx">interrupt</span><span class="p">(</span><span class="mf">130</span><span class="p">)</span><span class="w"> </span><span class="p">})</span>
+<span class="w">  </span><span class="nx">installFailLoud</span><span class="p">(</span><span class="nx">NAME</span><span class="p">,</span><span class="w"> </span><span class="nx">process</span><span class="p">,</span><span class="w"> </span><span class="k">async</span><span class="w"> </span><span class="p">()</span><span class="w"> </span><span class="p">=&gt;</span><span class="w"> </span><span class="p">{</span><span class="w"> </span><span class="k">await</span><span class="w"> </span><span class="nx">app</span><span class="p">.</span><span class="nx">current</span><span class="o">?</span><span class="p">.</span><span class="nx">fiber</span><span class="p">.</span><span class="nx">dispose</span><span class="p">()</span><span class="w"> </span><span class="p">})</span>
+<span class="w">  </span><span class="p">...</span>
+</code></pre></div>
+
+<p><strong>讲解</strong>：</p>
+<ul>
+<li><strong>SIGTERM 退 0、SIGINT 退 130</strong>：launcher（supervisor/systemd）发 SIGTERM 是普通停止请求，进程<strong>无法判断应用是否认为自己干完了</strong>，所以一律退 0；SIGINT 是用户中断，按惯例退 130。这个语义差异被写死在启动窗口里。</li>
+<li><strong>信号在 boot() 完成前就接管 teardown</strong>：注释点破了一个并发陷阱——先挂载的 provider 可能在兄弟行还没挂完时就发布了服务，此时出异常必须还能干净 dispose。所以信号处理器注册在 <code>boot()</code> 调用<strong>之前</strong>。</li>
+<li><strong>补丁对象必须每次克隆</strong>：</li>
+</ul>
+<div class="codehilite"><pre><span></span><code><span class="kd">const</span><span class="w"> </span><span class="nx">composeLive</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="p">()</span><span class="o">:</span><span class="w"> </span><span class="nx">PatchOptions</span><span class="p">[]</span><span class="w"> </span><span class="p">=&gt;</span><span class="w"> </span><span class="nx">structuredClone</span><span class="p">([</span>
+<span class="w">  </span><span class="p">...</span><span class="nx">composed</span><span class="p">.</span><span class="nx">bundlePatches</span><span class="p">,</span>
+<span class="w">  </span><span class="p">...</span><span class="nx">loadOptionalPatches</span><span class="p">(</span><span class="nx">NAME</span><span class="p">,</span><span class="w"> </span><span class="nx">composed</span><span class="p">.</span><span class="nx">profile</span><span class="p">.</span><span class="nx">patchPath</span><span class="p">)</span><span class="w"> </span><span class="o">??</span><span class="w"> </span><span class="p">[],</span>
+<span class="w">  </span><span class="p">...</span><span class="nx">loadOptionalPatches</span><span class="p">(</span><span class="nx">NAME</span><span class="p">,</span><span class="w"> </span><span class="nx">homePatchPath</span><span class="p">())</span><span class="w"> </span><span class="o">??</span><span class="w"> </span><span class="p">[],</span>
+<span class="w">  </span><span class="p">...</span><span class="nx">composed</span><span class="p">.</span><span class="nx">overlays</span><span class="p">,</span>
+<span class="p">])</span>
+<span class="kd">const</span><span class="w"> </span><span class="nx">ctx</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="k">await</span><span class="w"> </span><span class="nx">boot</span><span class="p">(</span><span class="nx">NAME</span><span class="p">,</span><span class="w"> </span><span class="nx">rootConfig</span><span class="p">,</span><span class="w"> </span><span class="nx">structuredClone</span><span class="p">(</span><span class="nx">allPatches</span><span class="p">(</span><span class="nx">composed</span><span class="p">)),</span><span class="w"> </span><span class="p">(</span><span class="nx">hostCtx</span><span class="p">)</span><span class="w"> </span><span class="p">=&gt;</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="nx">app</span><span class="p">.</span><span class="nx">current</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="nx">hostCtx</span>
+<span class="w">  </span><span class="nx">hostCtx</span><span class="p">.</span><span class="nx">provide</span><span class="p">(</span><span class="nx">DSH_LAUNCH_ENVIRONMENT_KEY</span><span class="p">,</span><span class="w"> </span><span class="nx">options</span><span class="p">.</span><span class="nx">environment</span><span class="p">)</span>
+<span class="w">  </span><span class="nx">provideCmdline</span><span class="p">(</span><span class="nx">hostCtx</span><span class="p">,</span><span class="w"> </span><span class="p">{</span>
+<span class="w">    </span><span class="nx">args</span><span class="o">:</span><span class="w"> </span><span class="kt">options.args</span><span class="p">,</span>
+<span class="w">    </span><span class="nx">exit</span><span class="o">:</span><span class="w"> </span><span class="kt">code</span><span class="w"> </span><span class="p">=&gt;</span><span class="w"> </span><span class="ow">void</span><span class="w"> </span><span class="nx">shutdown</span><span class="p">.</span><span class="nx">shutdown</span><span class="p">(</span><span class="nx">code</span><span class="p">),</span>
+<span class="w">  </span><span class="p">})</span>
+<span class="p">})</span>
+</code></pre></div>
+
+<p><strong>为什么 <code>structuredClone</code>？</strong> include 机制把 <code>insert</code> 行<strong>按引用</strong>推进已挂载树，之后按 id 的补丁又<strong>原地修改</strong>这些对象。如果复用同一个解析出的 patch 对象去应用多次（热重载重组），用户的一次覆盖会被烤进 bundle 的插行对象里，删除覆盖后无法回退到 bundle 默认。克隆保证每次应用都是"新鲜拷贝"。<code>boot()</code> 的第四个参数是<strong>挂载前钩子</strong>：在这个回调里提供 launch 环境与 cmdline 宿主值，早于任何配置行挂载——所以所有插件解析启动期环境都能拿到同一份不可变快照。</p>
+<h3 id="224">2.2.4 挂载后的热重载装配</h3>
+<div class="codehilite"><pre><span></span><code><span class="k">if</span><span class="w"> </span><span class="p">(</span><span class="o">!</span><span class="nx">signalShutdown</span><span class="p">.</span><span class="nx">signal</span><span class="p">.</span><span class="nx">aborted</span>
+<span class="w">  </span><span class="o">&amp;&amp;</span><span class="w"> </span><span class="nx">ctx</span><span class="p">.</span><span class="nx">fiber</span><span class="p">.</span><span class="nx">state</span><span class="w"> </span><span class="o">===</span><span class="w"> </span><span class="nx">FiberState</span><span class="p">.</span><span class="nx">ACTIVE</span>
+<span class="w">  </span><span class="o">&amp;&amp;</span><span class="w"> </span><span class="nx">ctx</span><span class="p">.</span><span class="nx">get</span><span class="p">(</span><span class="s1">&#39;loader&#39;</span><span class="p">)</span><span class="w"> </span><span class="o">!==</span><span class="w"> </span><span class="kc">undefined</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="k">try</span><span class="w"> </span><span class="p">{</span>
+<span class="w">    </span><span class="c1">// 配置级 watch-only HMR：web bundle 禁用了共享模块级 hmr 行</span>
+<span class="w">    </span><span class="k">if</span><span class="w"> </span><span class="p">(</span><span class="nx">ctx</span><span class="p">.</span><span class="nx">get</span><span class="p">(</span><span class="s1">&#39;hmr&#39;</span><span class="p">)</span><span class="w"> </span><span class="o">===</span><span class="w"> </span><span class="kc">undefined</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">      </span><span class="k">if</span><span class="w"> </span><span class="p">(</span><span class="nx">ctx</span><span class="p">.</span><span class="nx">get</span><span class="p">(</span><span class="s1">&#39;timer&#39;</span><span class="p">)</span><span class="w"> </span><span class="o">===</span><span class="w"> </span><span class="kc">undefined</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">        </span><span class="k">await</span><span class="w"> </span><span class="nx">ctx</span><span class="p">.</span><span class="nx">loader</span><span class="p">.</span><span class="nx">create</span><span class="p">({</span><span class="w"> </span><span class="nx">name</span><span class="o">:</span><span class="w"> </span><span class="s1">&#39;@deepseek-ai/cordis-plugin-timer&#39;</span><span class="w"> </span><span class="p">})</span>
+<span class="w">      </span><span class="p">}</span>
+<span class="w">      </span><span class="k">await</span><span class="w"> </span><span class="nx">ctx</span><span class="p">.</span><span class="nx">loader</span><span class="p">.</span><span class="nx">create</span><span class="p">({</span><span class="w"> </span><span class="nx">name</span><span class="o">:</span><span class="w"> </span><span class="s1">&#39;@deepseek-ai/cordis-plugin-hmr&#39;</span><span class="p">,</span><span class="w"> </span><span class="nx">config</span><span class="o">:</span><span class="w"> </span><span class="p">{</span><span class="w"> </span><span class="nx">root</span><span class="o">:</span><span class="w"> </span><span class="p">[]</span><span class="w"> </span><span class="p">}</span><span class="w"> </span><span class="p">})</span>
+<span class="w">    </span><span class="p">}</span>
+<span class="w">    </span><span class="k">await</span><span class="w"> </span><span class="nx">watchUserPatches</span><span class="p">(</span><span class="nx">ctx</span><span class="p">,</span><span class="w"> </span><span class="p">{</span><span class="w"> </span><span class="nx">binName</span><span class="o">:</span><span class="w"> </span><span class="kt">NAME</span><span class="p">,</span><span class="w"> </span><span class="nx">filename</span><span class="o">:</span><span class="w"> </span><span class="kt">composed.profile.patchPath</span><span class="p">,</span><span class="w"> </span><span class="nx">compose</span><span class="o">:</span><span class="w"> </span><span class="kt">composeLive</span><span class="w"> </span><span class="p">})</span>
+<span class="w">    </span><span class="k">await</span><span class="w"> </span><span class="nx">watchUserPatches</span><span class="p">(</span><span class="nx">ctx</span><span class="p">,</span><span class="w"> </span><span class="p">{</span><span class="w"> </span><span class="nx">binName</span><span class="o">:</span><span class="w"> </span><span class="kt">NAME</span><span class="p">,</span><span class="w"> </span><span class="nx">filename</span><span class="o">:</span><span class="w"> </span><span class="kt">homePatchPath</span><span class="p">(),</span><span class="w"> </span><span class="nx">compose</span><span class="o">:</span><span class="w"> </span><span class="kt">composeLive</span><span class="w"> </span><span class="p">})</span>
+<span class="w">  </span><span class="p">}</span><span class="w"> </span><span class="k">catch</span><span class="w"> </span><span class="p">(</span><span class="nx">error</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">    </span><span class="nx">suppressShutdownError</span><span class="p">(</span><span class="nx">ctx</span><span class="p">,</span><span class="w"> </span><span class="nx">signalShutdown</span><span class="p">.</span><span class="nx">signal</span><span class="p">,</span><span class="w"> </span><span class="nx">error</span><span class="p">)</span>
+<span class="w">  </span><span class="p">}</span>
+<span class="p">}</span>
+</code></pre></div>
+
+<p><strong>讲解</strong>：三个前置条件（未中止、fiber 存活、有 loader）确认树还活着才装配热重载。<strong>web 组合</strong>禁用共享的模块级 <code>hmr</code> 行（其重载生命周期未经测试），所以这里兜底挂一个 <code>{root: []}</code> 的 watch-only HMR 实例——只监听文件变更做配置重组，不重载 JS 模块。两个 watcher 分别盯 profile 层与 home 层，重组时都由 <code>composeLive</code> 现读两份文件（注释说明：HMR watcher 只送来"变更文件的补丁"，两份文件的独立 watch 会互相拿到对方的陈旧副本，现读避免缝合脏数据）。</p>
+<p><code>suppressShutdownError</code> 的收尾判断也值得注意：如果此刻信号已 abort，或树的 fiber 已非 ACTIVE、loader 已摘除，说明"树本来就在按请求退出"，watcher 装配失败就不用抛了——否则错误描述的是一个正在正常退出的树，而非坏的 watch。</p>
+<h2 id="23-bootapp-boot">2.3 boot/app-boot：加载器与守卫</h2>
+<p>代码路径：<code>packages/boot/app-boot/src/index.ts</code>（829 行）+ <code>profile.ts</code>（420 行）。导出面一览：</p>
+<table>
+<thead>
+<tr>
+<th>导出</th>
+<th>职责</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>loadEnv / loadLayeredEnv</code></td>
+<td>.env 加载 → 分层环境快照</td>
+</tr>
+<tr>
+<td><code>loadProfile / loadOptionalPatches / loadOverlayPatches</code></td>
+<td>profile 与补丁文件解析（schemastery 校验）</td>
+</tr>
+<tr>
+<td><code>composeEntries / boot</code></td>
+<td>多层补丁合成入口行 → 挂载 Cordis 树</td>
+</tr>
+<tr>
+<td><code>mountRootInclude / assertEntriesLoaded / assertEntriesActivated</code></td>
+<td>include 根挂载与启动断言</td>
+</tr>
+<tr>
+<td><code>installFailLoud</code></td>
+<td>未捕获异常/拒绝时先 dispose 树再退出（<code>FAIL_LOUD_RELEASE_TIMEOUT_MS = 2_000</code> 释放窗）</td>
+</tr>
+<tr>
+<td><code>watchUserPatches</code></td>
+<td>用户补丁文件变更 → composeLive 重组</td>
+</tr>
+<tr>
+<td><code>renderConfigDump</code> / <code>resolveConfigPath</code></td>
+<td>dump-config mode 支撑</td>
+</tr>
+<tr>
+<td><code>addHarnessSourceSection</code></td>
+<td>向系统提示词注入 <code>harness:source</code> 段（源码 debug 标识）</td>
+</tr>
+</tbody>
+</table>
+<p><code>profile.ts</code> 定义数据结构：<code>ProfileManifest</code>（<code>dsh.profile.*</code> 段）、<code>ProfileLayer</code>（一个 bundle 层 = 名字 + patches）、<code>Profile</code>；<code>DEFAULT_PROFILE_BUNDLES = ['@deepseek-ai/dsh-base']</code>——<strong>没有任何配置时默认就是 base bundle</strong>。<code>resolveProfileDir(name, home)</code> 定位 profile 目录；<code>PROFILE_TEMPLATES</code> 提供新 profile 的模板文件。</p>
+<h2 id="24-bundle-base-headless-web-app">2.4 bundle 层：base / headless / web-app</h2>
+<h3 id="241-base-9">2.4.1 base —— 一切的底座（9 行）</h3>
+<div class="codehilite"><pre><span></span><code><span class="cm">/**</span>
+<span class="cm"> * @deepseek-ai/dsh-base — the shared dsh core as a profile bundle. The</span>
+<span class="cm"> * package&#39;s substance is `cordis.patch.yml`, declared by the `dsh.bundle.patch`</span>
+<span class="cm"> * manifest field and resolved by the profile composer through that field;</span>
+<span class="cm"> * this module carries no runtime API.</span>
+<span class="cm"> * @module @deepseek-ai/dsh-base</span>
+<span class="cm"> */</span>
+<span class="k">export</span><span class="w"> </span><span class="p">{}</span>
+</code></pre></div>
+
+<p><strong>讲解</strong>：这个包"没有运行时 API"——它是一个<strong>纯配置包</strong>。真正的肉是仓库里的 <code>cordis.patch.yml</code>，由 <code>dsh.bundle.patch</code> 清单字段声明，profile composer 通过该字段解析并应用。base 把 dsh 核心插件行（core 服务、模型工具、能力 seam 与本地实现）以补丁行的形式插进<strong>每个 profile 的第一层</strong>。它还会按平台对若干行做条件启停（如 Windows 上 pwsh 栈的默认）。这体现了项目的核心哲学：<strong>能力不是 import 进来的，是作为一行行配置挂到树上的</strong>。</p>
+<h3 id="242-headless-150">2.4.2 headless —— 最简一次性驱动器（150 行，全量走查）</h3>
+<p>这个 bundle 值得整段精读，它是理解整个 runtime 的"最小可运行演示"。插件配置只有一个字段：</p>
+<div class="codehilite"><pre><span></span><code><span class="k">export</span><span class="w"> </span><span class="kd">const</span><span class="w"> </span><span class="nx">Config</span><span class="o">:</span><span class="w"> </span><span class="kt">z</span><span class="o">&lt;</span><span class="nx">Config</span><span class="o">&gt;</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="nx">z</span><span class="p">.</span><span class="nx">object</span><span class="p">({</span>
+<span class="w">  </span><span class="nx">task</span><span class="o">:</span><span class="w"> </span><span class="kt">z.string</span><span class="p">().</span><span class="nx">required</span><span class="p">(),</span>
+<span class="p">})</span>
+</code></pre></div>
+
+<p>驱动逻辑：</p>
+<div class="codehilite"><pre><span></span><code><span class="k">async</span><span class="w"> </span><span class="kd">function</span><span class="w"> </span><span class="nx">run</span><span class="p">(</span><span class="nx">ctx</span><span class="o">:</span><span class="w"> </span><span class="kt">Context</span><span class="p">,</span><span class="w"> </span><span class="nx">task</span><span class="o">:</span><span class="w"> </span><span class="kt">string</span><span class="p">,</span><span class="w"> </span><span class="nx">io</span><span class="o">:</span><span class="w"> </span><span class="kt">HeadlessIo</span><span class="p">)</span><span class="o">:</span><span class="w"> </span><span class="nb">Promise</span><span class="o">&lt;</span><span class="ow">void</span><span class="o">&gt;</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="c1">// Loader siblings mount concurrently. Await the complete application before</span>
+<span class="w">  </span><span class="c1">// creating an Agent so its scoped tools and adapters are not half-composed.</span>
+<span class="w">  </span><span class="k">await</span><span class="w"> </span><span class="nx">ctx</span><span class="p">.</span><span class="nx">get</span><span class="p">(</span><span class="s1">&#39;loader&#39;</span><span class="p">)</span><span class="o">?</span><span class="p">.</span><span class="k">await</span><span class="p">()</span>
+<span class="w">  </span><span class="kd">const</span><span class="w"> </span><span class="nx">agents</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="nx">ctx</span><span class="p">.</span><span class="nx">get</span><span class="p">(</span><span class="s1">&#39;agents&#39;</span><span class="p">)</span>
+<span class="w">  </span><span class="kd">const</span><span class="w"> </span><span class="nx">defaultModel</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="nx">ctx</span><span class="p">.</span><span class="nx">get</span><span class="p">(</span><span class="s1">&#39;agentDefaultModel&#39;</span><span class="p">)</span>
+<span class="w">  </span><span class="kd">const</span><span class="w"> </span><span class="nx">sessions</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="nx">ctx</span><span class="p">.</span><span class="nx">get</span><span class="p">(</span><span class="s1">&#39;sessions&#39;</span><span class="p">)</span>
+<span class="w">  </span><span class="k">if</span><span class="w"> </span><span class="p">(</span><span class="nx">agents</span><span class="w"> </span><span class="o">===</span><span class="w"> </span><span class="kc">undefined</span><span class="w"> </span><span class="o">||</span><span class="w"> </span><span class="nx">defaultModel</span><span class="w"> </span><span class="o">===</span><span class="w"> </span><span class="kc">undefined</span><span class="w"> </span><span class="o">||</span><span class="w"> </span><span class="nx">sessions</span><span class="w"> </span><span class="o">===</span><span class="w"> </span><span class="kc">undefined</span><span class="p">)</span><span class="w"> </span><span class="k">return</span>
+
+<span class="w">  </span><span class="kd">const</span><span class="w"> </span><span class="nx">selection</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="nx">defaultModel</span><span class="p">.</span><span class="nx">currentSelection</span><span class="p">()</span>
+<span class="w">  </span><span class="kd">const</span><span class="w"> </span><span class="p">{</span><span class="w"> </span><span class="nx">agent</span><span class="w"> </span><span class="p">}</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="k">await</span><span class="w"> </span><span class="nx">agents</span><span class="p">.</span><span class="nx">create</span><span class="p">({</span>
+<span class="w">    </span><span class="nx">sessionId</span><span class="o">:</span><span class="w"> </span><span class="kt">SessionId</span><span class="p">(</span><span class="sb">`session-</span><span class="si">${</span><span class="nx">randomUUID</span><span class="p">()</span><span class="si">}</span><span class="sb">`</span><span class="p">),</span>
+<span class="w">    </span><span class="nx">meta</span><span class="o">:</span><span class="w"> </span><span class="p">{</span><span class="w"> </span><span class="nx">cwd</span><span class="o">:</span><span class="w"> </span><span class="kt">process.cwd</span><span class="p">()</span><span class="w"> </span><span class="p">},</span>
+<span class="w">    </span><span class="nx">agentOptions</span><span class="o">:</span><span class="w"> </span><span class="p">{</span><span class="w"> </span><span class="nx">provider</span><span class="o">:</span><span class="w"> </span><span class="kt">selection.provider</span><span class="p">,</span><span class="w"> </span><span class="nx">model</span><span class="o">:</span><span class="w"> </span><span class="kt">selection.model</span><span class="w"> </span><span class="p">},</span>
+<span class="w">    </span><span class="nx">setup</span><span class="o">:</span><span class="w"> </span><span class="p">(</span><span class="nx">agentCtx</span><span class="p">)</span><span class="w"> </span><span class="p">=&gt;</span><span class="w"> </span><span class="p">{</span>
+<span class="w">      </span><span class="kd">const</span><span class="w"> </span><span class="nx">selected</span><span class="o">:</span><span class="w"> </span><span class="kt">ModelSelectionRef</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="p">{</span><span class="w"> </span><span class="nx">current</span><span class="o">:</span><span class="w"> </span><span class="kt">selection</span><span class="p">,</span><span class="w"> </span><span class="nx">assembled</span><span class="o">:</span><span class="w"> </span><span class="kt">undefined</span><span class="w"> </span><span class="p">}</span>
+<span class="w">      </span><span class="nx">installModelSelection</span><span class="p">(</span><span class="nx">agentCtx</span><span class="p">,</span><span class="w"> </span><span class="nx">selected</span><span class="p">)</span>
+<span class="w">    </span><span class="p">},</span>
+<span class="w">  </span><span class="p">})</span>
+<span class="w">  </span><span class="k">await</span><span class="w"> </span><span class="nx">agent</span><span class="p">.</span><span class="nx">whenIdle</span><span class="p">()</span>
+<span class="w">  </span><span class="kd">const</span><span class="w"> </span><span class="nx">firstSeq</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="nx">agent</span><span class="p">.</span><span class="nx">session</span><span class="p">.</span><span class="nx">seq</span>
+<span class="w">  </span><span class="nx">agent</span><span class="p">.</span><span class="nx">followup</span><span class="p">(</span><span class="nx">createUserMessage</span><span class="p">({</span>
+<span class="w">    </span><span class="nx">content</span><span class="o">:</span><span class="w"> </span><span class="p">[{</span><span class="w"> </span><span class="kr">type</span><span class="o">:</span><span class="w"> </span><span class="s1">&#39;text&#39;</span><span class="p">,</span><span class="w"> </span><span class="nx">text</span><span class="o">:</span><span class="w"> </span><span class="kt">task</span><span class="w"> </span><span class="p">}],</span>
+<span class="w">    </span><span class="nx">source</span><span class="o">:</span><span class="w"> </span><span class="p">{</span><span class="w"> </span><span class="nx">kind</span><span class="o">:</span><span class="w"> </span><span class="s1">&#39;user&#39;</span><span class="w"> </span><span class="p">},</span>
+<span class="w">  </span><span class="p">}))</span>
+<span class="w">  </span><span class="k">await</span><span class="w"> </span><span class="nx">agent</span><span class="p">.</span><span class="nx">whenIdle</span><span class="p">()</span>
+<span class="w">  </span><span class="k">await</span><span class="w"> </span><span class="nx">sessions</span><span class="p">.</span><span class="nx">flush</span><span class="p">(</span><span class="nx">agent</span><span class="p">.</span><span class="nx">session</span><span class="p">)</span>
+<span class="w">  </span><span class="kd">const</span><span class="w"> </span><span class="nx">outcome</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="nx">summarize</span><span class="p">(</span><span class="nx">agent</span><span class="p">.</span><span class="nx">session</span><span class="p">.</span><span class="nx">events</span><span class="p">,</span><span class="w"> </span><span class="nx">firstSeq</span><span class="p">)</span>
+<span class="w">  </span><span class="nx">io</span><span class="p">.</span><span class="nx">stdout</span><span class="p">.</span><span class="nx">write</span><span class="p">(</span><span class="nx">outcome</span><span class="p">.</span><span class="nx">text</span><span class="w"> </span><span class="o">+</span><span class="w"> </span><span class="s1">&#39;\n&#39;</span><span class="p">)</span>
+<span class="w">  </span><span class="k">if</span><span class="w"> </span><span class="p">(</span><span class="nx">outcome</span><span class="p">.</span><span class="nx">reason</span><span class="o">?</span><span class="p">.</span><span class="nx">kind</span><span class="w"> </span><span class="o">===</span><span class="w"> </span><span class="s1">&#39;error&#39;</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">    </span><span class="nx">io</span><span class="p">.</span><span class="nx">stderr</span><span class="p">.</span><span class="nx">write</span><span class="p">(</span><span class="sb">`dsh: </span><span class="si">${</span><span class="nx">outcome</span><span class="p">.</span><span class="nx">reason</span><span class="p">.</span><span class="nx">error</span><span class="p">.</span><span class="nx">code</span><span class="si">}</span><span class="sb">: </span><span class="si">${</span><span class="nx">outcome</span><span class="p">.</span><span class="nx">reason</span><span class="p">.</span><span class="nx">error</span><span class="p">.</span><span class="nx">message</span><span class="si">}</span><span class="sb">\n`</span><span class="p">)</span>
+<span class="w">  </span><span class="p">}</span>
+<span class="w">  </span><span class="nx">io</span><span class="p">.</span><span class="nx">exit</span><span class="p">(</span><span class="nx">outcome</span><span class="p">.</span><span class="nx">reason</span><span class="o">?</span><span class="p">.</span><span class="nx">kind</span><span class="w"> </span><span class="o">===</span><span class="w"> </span><span class="s1">&#39;completed&#39;</span><span class="w"> </span><span class="o">?</span><span class="w"> </span><span class="nx">0</span><span class="w"> </span><span class="o">:</span><span class="w"> </span><span class="kt">1</span><span class="p">)</span>
+<span class="p">}</span>
+</code></pre></div>
+
+<p><strong>逐段讲解</strong>：</p>
+<table>
+<thead>
+<tr>
+<th>代码段</th>
+<th>讲解</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>await ctx.get('loader')?.await()</code></td>
+<td>Loader 的兄弟行是并发挂载的：Agent 的 scoped 工具与 adapter 可能处于"半组合"状态，所以先等<strong>整个应用</strong>挂完，再创造 Agent。</td>
+</tr>
+<tr>
+<td><code>agents.create({…})</code></td>
+<td>注册表工厂：传入共享的 <code>sessionId</code>、会话元数据（cwd）、模型路由，以及 <code>setup</code> 回调。setup 在<strong>发布前</strong>执行——headless 组合不配 preset roster，所以用 <code>installModelSelection</code> 把本次选定的 provider/model 装配进 agent scope（详见 3.7）。</td>
+</tr>
+<tr>
+<td><code>agent.whenIdle()</code></td>
+<td>等初始活动收敛（agent 创建引发的初始事件处理完成）。</td>
+</tr>
+<tr>
+<td><code>agent.followup(...)</code></td>
+<td>任务文本作为普通 user 消息排队并唤醒驱动器。</td>
+</tr>
+<tr>
+<td><code>sessions.flush(agent.session)</code></td>
+<td>等 Agent 静止后触发 <code>session/flush</code> <strong>并行</strong>持久化事件——所有监听者跑完才 resolve（见 4.7 的 checkpoint 策略）。</td>
+</tr>
+<tr>
+<td><code>summarize(agent.session.events, firstSeq)</code></td>
+<td><strong>从事件日志派生最终文本</strong>：<code>firstSeq</code> 之前的事件全部忽略（那些是 agent 创建时的种子事件），只取后续 <code>assistant/message</code> 并拼接 text 块。再次印证"日志即事实来源"——headless 的输出不是某个 API 返回值，而是日志的投影。</td>
+</tr>
+<tr>
+<td><code>io.exit(completed ? 0 : 1)</code></td>
+<td>经 <code>ctx.get('appExit')</code> 请求<strong>有界退出</strong>：completed → 0，error → 1。appExit 是宿主值而非注入依赖，所以用 <code>ctx.get</code> 读。</td>
+</tr>
+</tbody>
+</table>
+<p><code>summarize</code> 里还有一个内容块细节：</p>
+<div class="codehilite"><pre><span></span><code><span class="k">if</span><span class="w"> </span><span class="p">(</span><span class="nx">event</span><span class="p">.</span><span class="kr">type</span><span class="w"> </span><span class="o">===</span><span class="w"> </span><span class="s1">&#39;assistant/message&#39;</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="kd">const</span><span class="w"> </span><span class="nx">joined</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="nx">event</span><span class="p">.</span><span class="nx">data</span><span class="p">.</span><span class="nx">message</span><span class="p">.</span><span class="nx">content</span>
+<span class="w">    </span><span class="p">.</span><span class="nx">filter</span><span class="p">(</span><span class="nx">block</span><span class="w"> </span><span class="p">=&gt;</span><span class="w"> </span><span class="nx">block</span><span class="p">.</span><span class="kr">type</span><span class="w"> </span><span class="o">===</span><span class="w"> </span><span class="s1">&#39;text&#39;</span><span class="p">)</span>
+<span class="w">    </span><span class="p">.</span><span class="nx">map</span><span class="p">(</span><span class="nx">block</span><span class="w"> </span><span class="p">=&gt;</span><span class="w"> </span><span class="nx">block</span><span class="p">.</span><span class="nx">text</span><span class="p">)</span>
+<span class="w">    </span><span class="p">.</span><span class="nx">join</span><span class="p">(</span><span class="s1">&#39;&#39;</span><span class="p">)</span>
+<span class="w">  </span><span class="k">if</span><span class="w"> </span><span class="p">(</span><span class="nx">joined</span><span class="w"> </span><span class="o">!==</span><span class="w"> </span><span class="s1">&#39;&#39;</span><span class="p">)</span><span class="w"> </span><span class="nx">text</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="nx">joined</span>
+<span class="p">}</span>
+</code></pre></div>
+
+<p>assistant 消息是<strong>多 content-block 结构</strong>（text / tool-call / …），必须按块过滤再拼接——模型输出一段文本后调用工具，再输出文本，最终回复只取 text 块。</p>
+<h3 id="243-web-app">2.4.3 web-app —— 浏览器外表</h3>
+<p>代码路径：<code>packages/bundle/web-app/src/index.ts</code>（185 行）+ <code>startup.ts</code>（82 行）。web patch 层在 base 之上叠加：frontend-static（SPA dist 服务）、webserver 路由注册、静态回落；同时<strong>禁用 base 中不适合 web 的共享模块级 <code>hmr</code> 行</strong>（浏览器侧重载生命周期未测），改为配置级 watch-only HMR（见 2.2.4 的兜底逻辑）。<code>startup.ts</code> 提供进程入口：<code>mountRootInclude</code> 管线 → <code>boot</code> → 把前端 dist 交给 webserver 服务。</p>
+<h2 id="25-bootcmdline">2.5 boot/cmdline：不可变命令行交接</h2>
+<p>代码路径：<code>packages/boot/cmdline/src/index.ts</code>。四个导出：</p>
+<div class="codehilite"><pre><span></span><code><span class="k">export</span><span class="w"> </span><span class="kd">interface</span><span class="w"> </span><span class="nx">CmdlineArgs</span><span class="w"> </span><span class="p">{</span><span class="w"> </span><span class="err">…</span><span class="w"> </span><span class="p">}</span><span class="w">        </span><span class="c1">// 不可变参数快照</span>
+<span class="k">export</span><span class="w"> </span><span class="kd">interface</span><span class="w"> </span><span class="nx">AppExit</span><span class="w"> </span><span class="p">{</span><span class="w"> </span><span class="err">…</span><span class="w"> </span><span class="p">}</span><span class="w">            </span><span class="c1">// 有界退出请求 { code }</span>
+<span class="k">export</span><span class="w"> </span><span class="kd">interface</span><span class="w"> </span><span class="nx">CmdlineHost</span><span class="w"> </span><span class="p">{</span><span class="w"> </span><span class="err">…</span><span class="w"> </span><span class="p">}</span>
+<span class="k">export</span><span class="w"> </span><span class="kd">function</span><span class="w"> </span><span class="nx">provideCmdline</span><span class="p">(</span><span class="nx">ctx</span><span class="o">:</span><span class="w"> </span><span class="kt">Context</span><span class="p">,</span><span class="w"> </span><span class="nx">host</span><span class="o">:</span><span class="w"> </span><span class="kt">CmdlineHost</span><span class="p">)</span><span class="o">:</span><span class="w"> </span><span class="ow">void</span>
+<span class="k">export</span><span class="w"> </span><span class="kd">function</span><span class="w"> </span><span class="nx">parseCmdline</span><span class="p">(</span><span class="nx">ctx</span><span class="o">:</span><span class="w"> </span><span class="kt">Context</span><span class="p">,</span><span class="w"> </span><span class="nx">program</span><span class="o">:</span><span class="w"> </span><span class="kt">Command</span><span class="p">)</span><span class="o">:</span><span class="w"> </span><span class="ow">void</span>
+</code></pre></div>
+
+<p><strong>讲解</strong>：<code>provideCmdline</code> 把 <code>{args, exit}</code> 作为 <strong>ctx 宿主值</strong>提供给插件树——任何注入 <code>cmdlineArgs</code> 的应用插件都能读到同一份不可变参数；<code>exit(code)</code> 经 ProcessShutdown 走有界关闭（先 dispose 树、排空在途工作，再真正退出）。<code>parseCmdline</code> 供需要解析 CLI 参数的程序（如 <code>dsh plugin</code> 模式的程序自身）复用。</p>
+<h2 id="26">2.6 本章小结</h2>
+<p>一条贯穿始终的原则：<strong>"配置即代码"的补丁栈 + "启动窗内信号即 teardown" + "补丁对象按次克隆"</strong>。理解了这三个点，再看任何"dsh 为什么这么慢/为什么这么启动"的问题都能对上号。</p>
+<div class="fig"><p class="fig-title">Profile 补丁栈：越往下越先应用，越往上优先级越高</p><div class='dstack'><div class="drow"><span class="dbox dbox-c"><span class="db-title">--patch 覆盖层 + 遥测开关</span><span class="db-sub">命令行 overlay，最高优先级</span></span></div><div class="dedge"><span class="el" style="border-top-color:var(--accent)"></span><span class="elab">覆盖</span></div><div class="drow"><span class="dbox dbox-d"><span class="db-title">$DSH_HOME/cordis.patch.yml</span><span class="db-sub">机器级用户层（所有 profile 生效）</span></span></div><div class="dedge"><span class="el" style="border-top-color:var(--accent)"></span><span class="elab">覆盖</span></div><div class="drow"><span class="dbox dbox-d"><span class="db-title">profile/cordis.patch.yml</span><span class="db-sub">profile 级用户层</span></span></div><div class="dedge"><span class="el" style="border-top-color:var(--accent)"></span><span class="elab">覆盖</span></div><div class="drow"><span class="dbox dbox-b"><span class="db-title">dsh.profile.bundles 各层</span><span class="db-sub">base → web-app / headless 的补丁行</span></span></div><div class="dedge"><span class="el" style="border-top-color:var(--accent)"></span><span class="elab">打底</span></div><div class="drow"><span class="dbox dbox-a"><span class="db-title">cordis.yml 空根配置 []</span><span class="db-sub">每次启动重写，防止写回污染</span></span></div></div></div>
+<hr>
+<div style="display:flex;justify-content:space-between;font-size:.9rem">
+  <a href="01-overview.html">← 第1章 仓库总览：Agent Runtime 平台</a>
+  <a href="03-core.html">第3章 packages/core：Agent Runtime 心脏 →</a>
+</div>
+</main></div>
+</body>
+</html>

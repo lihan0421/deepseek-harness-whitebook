@@ -1,0 +1,35 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>DeepSeek Harness 白皮书</title>
+<link rel="stylesheet" href="styles.css">
+</head>
+<body>
+<div class="container">
+<div class="hero">
+  <h1>DeepSeek Harness 白皮书</h1>
+  <div class="tagline">Agent Runtime 平台 · 全量逐代码段解析（约 200 包 · 7.7 万行代码）</div>
+  <div class="chiplist">
+    <span class="chip">commit 99f6f02fec · dsh-0.1.0-rc.7</span>
+    <span class="chip">TypeScript monorepo · Cordis 插件框架</span>
+    <span class="chip">44 个 packages 分类</span>
+    <span class="chip">event-sourced session</span>
+    <span class="chip">seam 三层模式</span>
+  </div>
+</div>
+<div class="fig"><p class="fig-title">全仓分层架构：外表 → 启动 → 运行时核心 → 能力层 → 实现/协议</p><div class="drow"><span class="dbox dbox-d"><span class="db-title">apps/cli & web</span><span class="db-sub">dsh 命令 · Web 装配</span></span><span class="dbox dbox-d"><span class="db-title">examples/*</span><span class="db-sub">acp / headless / jsonrpc demo</span></span></div><div class="dedge"><span class="el" style="border-top-color:var(--accent)"></span><span class="elab">外层装配</span></div><div class="drow"><span class="dbox dbox-d"><span class="db-title">boot/app-boot · boot/cmdline</span><span class="db-sub">启动胶水 · fail-loud · HMR</span></span></div><div class="dedge"><span class="el" style="border-top-color:var(--accent)"></span><span class="elab">profile/bundle/patch 补丁栈</span></div><div class="drow"><span class="dbox dbox-a"><span class="db-title">packages/core</span><span class="db-sub">scope · session · system-prompt · tools · agent · agent-loop</span></span></div><div class="dedge"><span class="el" style="border-top-color:var(--accent)"></span><span class="elab">能力 seam 注入 ctx.*</span></div><div class="drow"><span class="dbox dbox-b"><span class="db-title">能力 seam</span><span class="db-sub">llm · fs · shell · subprocess · sandbox · spill · storage · web · subagent · workflow · …</span></span></div><div class="dedge"><span class="el" style="border-top-color:var(--accent)"></span><span class="elab">实现包 / 策略包 / 工具包</span></div><div class="drow"><span class="dbox dbox-e"><span class="db-title">*-local · *-sqlite · *-e2b</span><span class="db-sub">本地 / 持久化 / 远端沙箱实现</span></span><span class="dbox dbox-c"><span class="db-title">*-policy · guard · hooks</span><span class="db-sub">策略与守卫</span></span></div><div class="drow"><span class="dbox dbox-e"><span class="db-title">sdk / acp / api / typert</span><span class="db-sub">跨进程协议面</span></span><span class="dbox dbox-e"><span class="db-title">client/*, host/*</span><span class="db-sub">Web 宿主与 React UI</span></span></div></div>
+<h2 style="margin-top:36px">章节导航</h2>
+<div class="chapter-grid">
+<a class="chapter-card" href="chapters/01-overview.html"><div class="cc-no">第 1 章</div><div class="cc-title">仓库总览：Agent Runtime 平台</div><div class="cc-desc">定位、规模、技术栈与五个核心机制</div></a><a class="chapter-card" href="chapters/02-entry.html"><div class="cc-no">第 2 章</div><div class="cc-title">工程入口与启动链路</div><div class="cc-desc">apps/cli → profile-boot 补丁栈 → boot 挂载 → bundle 三件套</div></a><a class="chapter-card" href="chapters/03-core.html"><div class="cc-no">第 3 章</div><div class="cc-title">packages/core：Agent Runtime 心脏</div><div class="cc-desc">scope / session / system-prompt / tools / agent / agent-loop 逐包代码级解析</div></a><a class="chapter-card" href="chapters/04-services.html"><div class="cc-no">第 4 章</div><div class="cc-title">模型与数据服务层</div><div class="cc-desc">llm / 凭证设置 / 存储 / spill / 压缩 / 会话持久化 / 投影 / 遥测 / 目标调度 / 守卫钩子</div></a><a class="chapter-card" href="chapters/05a-capabilities-exec.html"><div class="cc-no">第 5a 章</div><div class="cc-title">能力层（一）：执行与进程域</div><div class="cc-desc">fs / shell / subprocess / terminal / sandbox / mcp / web / lsp / code-runtime / e2b</div></a><a class="chapter-card" href="chapters/05b-capabilities-collab.html"><div class="cc-no">第 5b 章</div><div class="cc-title">能力层（二）：协作、子智能体与工作流</div><div class="cc-desc">skill / interaction / workflow / subagent / preset / util / workspace</div></a><a class="chapter-card" href="chapters/06-client.html"><div class="cc-no">第 6 章</div><div class="cc-title">客户端、宿主、扩展与 SDK</div><div class="cc-desc">web shell / React UI / 双流连接 / host / extensions / acp / sdk / typert</div></a><a class="chapter-card" href="chapters/07-native-python.html"><div class="cc-no">第 7 章</div><div class="cc-title">原生与 Python 层</div><div class="cc-desc">landlock-run（C11 沙箱启动器）与 python SDK</div></a><a class="chapter-card" href="chapters/08-engineering.html"><div class="cc-no">第 8 章</div><div class="cc-title">工程化设施</div><div class="cc-desc">scripts / 测试金字塔 / 构建发布 / 规范化文件</div></a><a class="chapter-card" href="chapters/09-patterns.html"><div class="cc-no">第 9 章</div><div class="cc-title">核心设计模式总结</div><div class="cc-desc">六个贯穿全仓的模式与阅读路径</div></a>
+</div>
+<div class="index-note">
+  <p><b>阅读建议</b>：先读第 1 章建立整体认知，第 2 章了解启动链路；第 3 章是核心（Agent runtime 心脏），之后按兴趣跳跃。
+  每章的 <code>&lt;!--FIG key--&gt;</code> 架构图均为纯 CSS 静态图，可在 GitHub 安全预览与离线环境正常显示；代码块由 Pygments 构建期高亮，不依赖任何 JS。</p>
+  <p><b>配套文档</b>：一份 309KB 的单文件 Markdown 版 <code>DEEPSEEK_HARNESS_CODE_HANDBOOK.md</code> 也位于仓库根目录；本白皮书是其结构化 HTML 深化版。</p>
+  <p>生成于 2026-08-18 · 基于 <code>git rev-parse HEAD</code> 对应 commit。</p>
+</div>
+</div>
+</body>
+</html>

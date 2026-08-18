@@ -1,0 +1,167 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>第8章 工程化设施 · DeepSeek Harness 白皮书</title>
+<link rel="stylesheet" href="../styles.css">
+</head>
+<body>
+<nav class="topnav">
+  <a href="../index.html">🏠 首页</a>
+  <span class="crumb">第8章 · 工程化设施</span>
+  <span style="flex:1"></span><a href="07-native-python.html">← 第7章 原生与 Python 层</a>
+  <span style="width:14px"></span><a href="09-patterns.html">第9章 核心设计模式总结 →</a>
+</nav>
+<div class="container"><main class="page">
+<h1><span class="sec-no">第8章</span>工程化设施</h1>
+<div class="small-note" style="margin-bottom:18px">scripts / 测试金字塔 / 构建发布 / 规范化文件</div>
+<details class="tocbox" open><summary>本页目录</summary><ul><li class="toc-l1"><a href="#8">8. 工程化设施</a></li></ul></details>
+<h1 id="8">8. 工程化设施</h1>
+<h2 id="81-scripts">8.1 scripts 族：可审计的自动化分类账</h2>
+<p>根目录 <code>scripts/</code> 下有 149 个文件，绝大多数遵循 <strong>beam 成对模式</strong>：<code>scripts/xxx.ts</code> 实现 + <code>scripts/xxx.spec.ts</code> 回归测试（<code>archived-agent-notes</code>、<code>change-scope</code>、<code>clean</code>、<code>cordis-config-files</code>、<code>cordis-core-api</code>、<code>coverate-exempt</code>、<code>gen-client-catalog</code>、<code>package-invariants</code>、<code>paired-markdown-derivatives</code>、<code>run-gates</code>、<code>run-oxlint</code>、<code>translation-pairing</code> 等 30+ 对）。脚本不是一次性手工作业，而是被测试钉住的可维护代码。按职责可分为六族：</p>
+<table>
+<thead>
+<tr>
+<th>族</th>
+<th>代表脚本</th>
+<th>说明</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>构建发布</td>
+<td><code>build-exe-for-python-sdk.ts</code>（+<code>-native-pty.ts</code>）、<code>build-python-release.py</code>、<code>publication-payload.ts</code>、<code>publish-npm-baseline.ts</code></td>
+<td>产物打包、版本化发布、npm 基线核对</td>
+</tr>
+<tr>
+<td>依赖约束</td>
+<td><code>check-workspace-constraints.ts</code>、<code>rescope-vendor.ts</code>、<code>check-vendor-manifest.sh</code>、<code>check-macos-deployment-target.py</code>、<code>knip</code>、<code>publint</code></td>
+<td>workspace 内引用纪律、vendor 清单、死依赖、包面卫生</td>
+</tr>
+<tr>
+<td>生成</td>
+<td><code>gen-client-catalog</code> / <code>gen-config-catalog</code> / <code>gen-cordis-catalog</code> / <code>gen-cordis-api</code> / <code>gen-module-graph</code> / <code>gen-doc-graphs</code> / <code>gen-persistence-catalog</code> / <code>gen-scoped-events</code> / <code>gen-tool-catalog</code> / <code>gen-third-party-notices</code> / <code>gen-translation-brief</code> + <code>cordis-walk.ts</code> 扫描内核</td>
+<td>从源码扫描生成文档/图/目录/第三方声明，产物进 git</td>
+</tr>
+<tr>
+<td>清理</td>
+<td><code>clean.ts</code>、<code>archived-agent-notes.ts</code></td>
+<td>构建产物清场、过期 agent note 归档（含 blob hash 校验）</td>
+</tr>
+<tr>
+<td>快照/迁移</td>
+<td><code>migrate-packed-session-fixtures.ts</code>、<code>session-fixture-layout.ts</code>、<code>coverage-exempt.ts</code></td>
+<td>测试快照夹具的迁移与布局，heavy 套件覆盖豁免清单</td>
+</tr>
+<tr>
+<td>监护</td>
+<td><code>verify-*</code> 一族（md-wrap / md-links / doc-refs / package-paths / package-invariants / dsh-package-licenses / config-source-ownership / mermaid / public-repository-links / doc-site-fragments）、<code>doc-typecheck.ts</code>、<code>run-gates.ts</code>、<code>ci-workflow.spec.ts</code>、<code>client-tsconfig.spec.ts</code></td>
+<td>文档、包、配置、CI 工作流自身的声明式体检</td>
+</tr>
+</tbody>
+</table>
+<p>恢复力来自"脚本即测试"与"文档即契约"：<code>run-gates.ts</code> 把所有 <code>check:ci:*</code> lane 组装成一个可本地重放的关卡序列，<code>ci-workflow.spec.ts</code> 静态断言 CI 工作流文件与 lane 清单一致——CI 配置漂移本身也会红。</p>
+<h2 id="82-tsdown-pnpm-workspace">8.2 构建链路：tsdown 双面 + pnpm workspace 白名单</h2>
+<p>根 <code>package.json</code> 的构建分两派（<code>DSH_BUILD_FACE</code>）：<strong>host 面</strong>走 <code>tsc -b tsconfig.host.json &amp;&amp; tsdown --env.DSH_BUILD_FACE host</code>，<strong>client 面</strong>走 <code>tsc -b tsconfig.client.json &amp;&amp; tsdown --env.DSH_BUILD_FACE client</code>，最后 <code>pnpm --filter @deepseek-ai/dsh-web-frontend run build</code> 产出浏览器应用。每个包自带 <code>tsdown.config.ts</code>（client 包是 <code>tsdown.client.ts</code>），typert 的 <code>typertPlugin</code> 作为 rolldown 插件在打包时把装饰器降级并<strong>按 face 发出 Host-for-Client 产物</strong>（见 §6.14）。</p>
+<div class="codehilite"><pre><span></span><code>// package.json（根）—— 构建脚本即架构陈述
+&quot;build&quot;: &quot;npm run build:lib &amp;&amp; npm run build:web&quot;,
+&quot;build:lib:host&quot;: &quot;tsc -b tsconfig.host.json &amp;&amp; tsdown --env.DSH_BUILD_FACE host&quot;,
+&quot;build:lib:client&quot;: &quot;tsc -b tsconfig.client.json &amp;&amp; tsdown --env.DSH_BUILD_FACE client&quot;,
+&quot;build:web&quot;: &quot;pnpm --filter @deepseek-ai/dsh-web-frontend run build&quot;
+</code></pre></div>
+
+<p>依赖侧是 <strong>pnpm workspace + overrides vendored + allowBuilds 白名单</strong>三重约束（<code>pnpm-workspace.yaml</code>）：</p>
+<div class="codehilite"><pre><span></span><code><span class="c1"># pnpm-workspace.yaml</span>
+<span class="nt">packages</span><span class="p">:</span>
+<span class="w">  </span><span class="p p-Indicator">-</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">vendor/*</span><span class="w">            </span><span class="c1"># vendored 框架源码（cosmokit、schemastery）也是 workspace 成员</span>
+<span class="w">  </span><span class="p p-Indicator">-</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">packages/*/*</span>
+<span class="w">  </span><span class="p p-Indicator">-</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">native/landlock-run</span>
+<span class="w">  </span><span class="p p-Indicator">-</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">apps/*</span>
+<span class="w">  </span><span class="p p-Indicator">-</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">python/sdk-runtime</span><span class="w">  </span><span class="c1"># 单 exe 部署根：纯依赖清单，闭包即产物</span>
+<span class="nt">overrides</span><span class="p">:</span>
+<span class="w">  </span><span class="s">&#39;@deepseek-ai/cosmokit&#39;</span><span class="p p-Indicator">:</span><span class="w"> </span><span class="s">&#39;link:vendor/cosmokit&#39;</span><span class="w">     </span><span class="c1"># 本地钉死 vendored 源码</span>
+<span class="w">  </span><span class="s">&#39;@deepseek-ai/schemastery&#39;</span><span class="p p-Indicator">:</span><span class="w"> </span><span class="s">&#39;link:vendor/schemastery&#39;</span>
+<span class="nt">allowBuilds</span><span class="p">:</span><span class="w">  </span><span class="c1"># pnpm 10 strictDepBuilds：未列出的 install 脚本 = 硬错误（默认拒绝）</span>
+<span class="w">  </span><span class="nt">esbuild</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">true</span>
+<span class="w">  </span><span class="nt">lefthook</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">true</span>
+<span class="w">  </span><span class="nt">node-pty</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">true</span>
+<span class="w">  </span><span class="nt">koffi</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">true</span>
+<span class="w">  </span><span class="s">&#39;@google/genai&#39;</span><span class="p p-Indicator">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">false</span><span class="w">    </span><span class="c1"># 有脚本但都是 no-op，显式拒绝</span>
+<span class="w">  </span><span class="nt">protobufjs</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">false</span>
+</code></pre></div>
+
+<p><code>examples/</code> 以"只解析依赖、不参与构建"的方式加入 workspace（tsdown 的显式 glob 排除它们），使 demo 可以走真实包 <code>exports→lib</code> 解析而无需为 demo 构建。</p>
+<div class="fig"><p class="fig-title">工程化流水线：写码 → 静态检查 → 测试 → 构建 → 发布</p><div class="dflow"><div class="dstep ds-a"><span class="ds-title">lefthook 钩子</span> lint（oxlint）· 快速 spec</div></div><div class="dedge"><span class="el" style="border-top-color:var(--accent)"></span></div><div class="dflow"><div class="dstep ds-b"><span class="ds-title">CI（GitLab + GitHub）</span> 类型检查 · knip · 全量 vitest（unit/web/e2e/snapshot/stress）</div></div><div class="dedge"><span class="el" style="border-top-color:var(--accent)"></span></div><div class="dflow"><div class="dstep ds-d"><span class="ds-title">scripts/* 校验族</span> workspace 约束 · vendor 清单 · cordis 配置 · bundle 纯净性</div></div><div class="dedge"><span class="el" style="border-top-color:var(--accent)"></span></div><div class="dflow"><div class="dstep ds-e"><span class="ds-title">tsdown 构建</span> dist/lib · apps/cli/lib bin</div></div><div class="dedge"><span class="el" style="border-top-color:var(--accent)"></span></div><div class="dflow"><div class="dstep ds-c"><span class="ds-title">发布</span> release branch + rc tag · python sdk 单文件 exe</div></div><div class="dedge"><span class="el" style="border-top-color:var(--accent)"></span></div></div>
+
+<h2 id="83-vitest-test-support">8.3 测试金字塔：六套 vitest 配置 + test-support 复用层</h2>
+<p>测试按六套配置分层（<code>vitest.config.ts</code> / <code>vitest.web.config.ts</code> / <code>vitest.e2e.config.ts</code> / <code>vitest.snapshot.config.ts</code> / <code>vitest.web-stress.config.ts</code> / <code>vitest.web.perf.config.ts</code>），共享 <code>vitest.shared.ts</code> 里的装饰器预转换插件（标准 TS 装饰器在 Vite parser 之前用 <code>ts.transpileModule</code> 降级）：</p>
+<ul>
+<li><strong>unit（默认）</strong>：<code>vitest run</code>，纯 node，覆盖绝大多数包；<code>test:gui</code> 只跑 client+host。</li>
+<li><strong>web</strong>：<code>test:web</code> 先 <code>build</code> 再测<strong>已构建产物</strong>（浏览器真身，jsdom/浏览器双跑），<code>DSH_SNAPSHOT=refresh</code> 重录快照。</li>
+<li><strong>e2e</strong>：<code>vitest --config vitest.e2e.config.ts</code>，起真进程的端到端工作流（<code>e2e.yml</code> / <code>e2b-e2e.yml</code> 双流水线）。</li>
+<li><strong>snapshot</strong>：<code>test:snapshot</code>（<code>DSH_SNAPSHOT=record</code> 录制 / <code>refresh</code> 重刷），acp 场景、web 构建产物都进快照钉死。</li>
+<li><strong>stress</strong>：<code>test:web:stress</code>，llm-mock-server 随机故障谱高压。</li>
+<li><strong>perf</strong>：<code>test:web:perf</code>，<code>DSH_SNAPSHOT=replay</code> 回放录制轨迹。</li>
+</ul>
+<p>复用层是 <code>packages/test-support/</code> 六个包（§6.16）：<code>llm-mock-server</code> 提供 24 项行为故障谱，<code>llm-replay</code> 提供录制/回放，<code>acp-snapshot</code> 提供场景套件工厂，<code>agent-loop-testkit</code> 提供 agent 循环依赖挂载，<code>client-runtime</code> 提供测试 runtime，<code>loader-smoke</code> 提供模式感知启动解析——金字塔上层（e2e、快照、perf）全部站在同一套夹具上。<code>coverage-exempt.ts</code> 显式登记 heavy 套件在 <code>DSH_COVERAGE_EXEMPT_HEAVY</code> 下的豁免。</p>
+<h2 id="84-ci-linux-windows">8.4 CI 双场：Linux 企业场 + Windows 原生场</h2>
+<p><code>.github/workflows/</code> 16 条流水线构成双场格局。<strong>主场 Linux</strong>：<code>ci.yml</code> 的 enterprise 作业（static / coverage / consumers）跑在带 failover 池的 runner 上（<code>vm-backup</code> 池接管即故障切换，无需改工作流），每个兼容性契约（Node 版本矩阵）一条独立 hosted 作业；<strong>Windows 场</strong>：<code>windows-native</code> 作业保有完整原生内核清单，配套 <code>check:windows-blocking / windows-complete / windows-observational</code> 三级门禁（<code>check:windows-wine</code> 用 wine 在 Linux 上预演 Windows 门禁），Node-pty 的 ConPTY、koffi 的 <code>MoveFileExW</code> 写穿发布这类平台行为只在真 Windows 上验证。门禁集中在 <code>pnpm run check:ci</code> 一个入口：</p>
+<div class="codehilite"><pre><span></span><code>// package.json —— 门禁 lane 即 CI 作业清单（run-gates.ts 驱动）
+&quot;check:all&quot;: &quot;tsx scripts/run-gates.ts check-all&quot;,
+&quot;check:ci&quot;: &quot;tsx scripts/run-gates.ts ci-primary&quot;,
+&quot;check:ci:linux-primary&quot;: &quot;tsx scripts/run-gates.ts ci-linux-primary&quot;,
+&quot;check:ci:static&quot;: &quot;tsx scripts/run-gates.ts ci-static&quot;,
+&quot;check:ci:coverage&quot;: &quot;tsx scripts/run-gates.ts ci-coverage&quot;,
+&quot;check:ci:snapshot&quot;: &quot;tsx scripts/run-gates.ts ci-snapshot&quot;,
+&quot;check:ci:artifacts&quot;: &quot;tsx scripts/run-gates.ts ci-artifacts&quot;
+</code></pre></div>
+
+<p>配套专用流水线：<code>e2e.yml</code> + <code>e2b-e2e.yml</code>（E2B 沙箱端到端）、<code>sandbox.yml</code>（Landlock/bash 沙箱矩阵）、<code>landlock-run.yml</code> + <code>landlock-run-release.yml</code>（原生插件矩阵+发布）、<code>python-release.yml</code>、<code>release.yml</code>、<code>release-vendor.yml</code>、<code>docs-pages.yml</code>、<code>expected-filenames.yml</code>（文件名清单）、<code>issue-lifecycle.yml</code> / <code>issue-policy.yml</code>（issue 治理）。</p>
+<h2 id="85-agentsmdtsconfig-docs-i18n">8.5 规范化文件：AGENTS.md、tsconfig 分叉、docs i18n 三语</h2>
+<p><strong>AGENTS.md</strong> 分层存在：根、<code>packages/</code>、<code>scripts/</code>、<code>native/landlock-run/</code> 各有自己的 AGENTS.md，向 agent（和人类）声明该层的不变量——例如 scripts/AGENTS.md 规定 beam 成对模式，examples/AGENTS.md 声明"只解析依赖、非构建目标"。</p>
+<p><strong>tsconfig 分叉</strong>是双面架构的类型系统投影：<code>tsconfig.json</code> 聚合 <code>tsconfig.host.json</code> 与 <code>tsconfig.client.json</code> 两个检查单元，因为<strong>两侧在同一个 key 下合并 cordis Context（sessions、loader）却提供不同服务，一个程序无法同时看到两边</strong>；重叠叶包（session/llm/tools/apiproxy 等）构建一次、由每侧的引用共享（<code>tsconfig.base.client.json</code> 从客户端视角约束浏览器纯度）。<code>tsconfig.host.json</code> 的注释直接说明："Split from the host aggregate because both sides merge cordis Context under the same keys ... one program cannot see both."</p>
+<p><strong>docs i18n 三语机制</strong>：每个文档三件套 <code>*.md</code>（英文）+ <code>*.zh.md</code>（中文）+ <code>*.i18n.yaml</code>（配对一致性记录）；<code>CONTRIBUTING.i18n.yaml</code> 存两侧 git blob hash，编辑任一侧后须带另一侧并 <code>pnpm run verify-translation-pairing --write</code> 重录：</p>
+<div class="codehilite"><pre><span></span><code><span class="c1"># CONTRIBUTING.i18n.yaml —— 双语配对一致性凭据</span>
+<span class="nt">CONTRIBUTING.md</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">9f30e23a6d9567db7d6097cb82e481b16dda299e</span>
+<span class="nt">CONTRIBUTING.zh.md</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">35eb0b87fc4d9af11bef616039570dc5e6a1b309</span>
+</code></pre></div>
+
+<p>中文与英文<strong>平等权威</strong>（不是翻译关系），hash 对不上就红。<code>gen-translation-brief.ts</code> / <code>translation-pairing.ts</code> / <code>paired-markdown-derivatives.ts</code> 是这套机制的生成与校验端。</p>
+<h2 id="86-tag">8.6 发布流程：tag 门禁 + 双通道</h2>
+<p>npm 与 Python 双通道都采用 <strong>tag 门禁 + 手工 dispatch + 全局串行</strong>：</p>
+<ul>
+<li><strong>npm 通道</strong>（<code>release.yml</code>）：manual dispatch 限定"<strong>必须从 <code>dsh-v*</code> tag 触发</strong>"（<code>Must run from a dsh-v* tag</code>），master 分支 + release 脚本读 tag 出包；发布作业串行化共享的 dist-tag 状态，<code>release-vendor.yml</code> 单独处理 vendor 包。</li>
+<li><strong>Python 通道</strong>（<code>python-release.yml</code>）：先复用 <code>build-exe-for-python-sdk.yml</code> 构建单文件 exe 与 wheel，<code>REF_TYPE=tag &amp;&amp; REF_NAME=python-v$REPOSITORY_VERSION</code> 硬校验（<code>Publication must run from tag python-v$REPOSITORY_VERSION</code>），<code>twine check</code> + 双 environment 门禁（<code>pypi-runtime</code> 发布 runtime wheel，<code>pypi</code> 发布主包），公共发布全局串行、dry-run 隔离。</li>
+<li><strong>原生通道</strong>（<code>landlock-run-release.yml</code>）：<code>release:bump → commit → assemble-prebuilds → verify → pack → publish → verify-packed-install</code> 七步脚本链（<code>native/landlock-run/package.json</code>），linux-x64/arm64 预编译矩阵随 npm 发布。</li>
+</ul>
+<h2 id="87">8.7 本章参考命令</h2>
+<p>以下命令全部取自根 <code>package.json</code> 与 <code>pnpm-workspace.yaml</code>（仓库要求 <code>pnpm@11.7.0</code>，见 <code>packageManager</code> 字段）：</p>
+<div class="codehilite"><pre><span></span><code><span class="c1"># 1. 安装依赖（pnpm 10 严格构建白名单 + vendored overrides 在此生效）</span>
+pnpm<span class="w"> </span>install
+
+<span class="c1"># 2. 跑默认单元测试（vitest，六套配置中最大的一层）</span>
+pnpm<span class="w"> </span>run<span class="w"> </span><span class="nb">test</span>
+
+<span class="c1"># 3. 构建全部包（host 面 + client 面 + web 前端，产物被 web/snapshot/perf 测试依赖）</span>
+pnpm<span class="w"> </span>run<span class="w"> </span>build
+
+<span class="c1"># 4. 跑浏览器层测试（先构建再测已构建产物；DSH_SNAPSHOT=refresh 可重录快照）</span>
+pnpm<span class="w"> </span>run<span class="w"> </span>test:web
+
+<span class="c1"># 5. 跑完整门禁序列（= CI 主 lane 的本地可重放版本，含 static/coverage/snapshot/artifacts/consumers）</span>
+pnpm<span class="w"> </span>run<span class="w"> </span>check:ci
+
+<span class="c1"># 可选：端到端（起真进程）、快照、压力</span>
+pnpm<span class="w"> </span>run<span class="w"> </span>test:e2e
+pnpm<span class="w"> </span>run<span class="w"> </span>test:snapshot
+pnpm<span class="w"> </span>run<span class="w"> </span>test:web:stress
+</code></pre></div>
+<hr>
+<div style="display:flex;justify-content:space-between;font-size:.9rem">
+  <a href="07-native-python.html">← 第7章 原生与 Python 层</a>
+  <a href="09-patterns.html">第9章 核心设计模式总结 →</a>
+</div>
+</main></div>
+</body>
+</html>
