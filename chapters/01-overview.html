@@ -32,7 +32,7 @@
 <div class="fig"><p class="fig-title">全仓分层架构：外表 → 启动 → 运行时核心 → 能力层 → 实现/协议</p><div class="drow"><span class="dbox dbox-d"><span class="db-title">apps/cli & web</span><span class="db-sub">dsh 命令 · Web 装配</span></span><span class="dbox dbox-d"><span class="db-title">examples/*</span><span class="db-sub">acp / headless / jsonrpc demo</span></span></div><div class="dedge"><span class="el" style="border-top-color:var(--accent)"></span><span class="elab">外层装配</span></div><div class="drow"><span class="dbox dbox-d"><span class="db-title">boot/app-boot · boot/cmdline</span><span class="db-sub">启动胶水 · fail-loud · HMR</span></span></div><div class="dedge"><span class="el" style="border-top-color:var(--accent)"></span><span class="elab">profile/bundle/patch 补丁栈</span></div><div class="drow"><span class="dbox dbox-a"><span class="db-title">packages/core</span><span class="db-sub">scope · session · system-prompt · tools · agent · agent-loop</span></span></div><div class="dedge"><span class="el" style="border-top-color:var(--accent)"></span><span class="elab">能力 seam 注入 ctx.*</span></div><div class="drow"><span class="dbox dbox-b"><span class="db-title">能力 seam</span><span class="db-sub">llm · fs · shell · subprocess · sandbox · spill · storage · web · subagent · workflow · …</span></span></div><div class="dedge"><span class="el" style="border-top-color:var(--accent)"></span><span class="elab">实现包 / 策略包 / 工具包</span></div><div class="drow"><span class="dbox dbox-e"><span class="db-title">*-local · *-sqlite · *-e2b</span><span class="db-sub">本地 / 持久化 / 远端沙箱实现</span></span><span class="dbox dbox-c"><span class="db-title">*-policy · guard · hooks</span><span class="db-sub">策略与守卫</span></span></div><div class="drow"><span class="dbox dbox-e"><span class="db-title">sdk / acp / api / typert</span><span class="db-sub">跨进程协议面</span></span><span class="dbox dbox-e"><span class="db-title">client/*, host/*</span><span class="db-sub">Web 宿主与 React UI</span></span></div></div>
 
 <h2 id="12">1.2 规模与结构</h2>
-<div class="codehilite"><pre><span></span><code>apps/           2 个应用装配：cli（dsh 命令）、web（浏览器端）
+<div class="codehilite" style="background: #ffffff"><pre style="line-height: 125%;"><span></span><code>apps/           2 个应用装配：cli（dsh 命令）、web（浏览器端）
 packages/       44 个分类，约 200 个包（packages/*/* 两级结构）
 native/         landlock-run：Linux Landlock 沙箱启动器（C11，静态链接）
 python/         sdk（Python 客户端）+ sdk-runtime（打包运行时）
@@ -116,9 +116,9 @@ patches/        pnpm 补丁（node-pty@1.2.0-beta.15 等）
 </tbody>
 </table>
 <p><code>pnpm-workspace.yaml</code> 里有两行值得注意的 overrides：</p>
-<div class="codehilite"><pre><span></span><code><span class="nt">overrides</span><span class="p">:</span>
-<span class="w">  </span><span class="s">&#39;@deepseek-ai/cosmokit&#39;</span><span class="p p-Indicator">:</span><span class="w"> </span><span class="s">&#39;link:vendor/cosmokit&#39;</span>
-<span class="w">  </span><span class="s">&#39;@deepseek-ai/schemastery&#39;</span><span class="p p-Indicator">:</span><span class="w"> </span><span class="s">&#39;link:vendor/schemastery&#39;</span>
+<div class="codehilite" style="background: #ffffff"><pre style="line-height: 125%;"><span></span><code><span style="color: #000">overrides</span>:
+  <span style="color: #C41A16">&#39;@deepseek-ai/cosmokit&#39;</span>: <span style="color: #C41A16">&#39;link:vendor/cosmokit&#39;</span>
+  <span style="color: #C41A16">&#39;@deepseek-ai/schemastery&#39;</span>: <span style="color: #C41A16">&#39;link:vendor/schemastery&#39;</span>
 </code></pre></div>
 
 <p><strong>解析</strong>：框架层（Cordis 的底层基座 cosmokit 与 schema 库 schemastery）被<strong>锁死在仓库内 vendored 源码</strong>上——不随上游漂移，全体插件共享同一份框架实现。这是 monorepo 稳定性的第一道锁。</p>
@@ -136,7 +136,7 @@ patches/        pnpm 补丁（node-pty@1.2.0-beta.15 等）
 <h3 id="tools">机制五：Tools 是"执行管线"而非"函数表"</h3>
 <p><code>tools/pre-execute</code>(waterfall) → guard（单调守卫）→ 执行 → result，支持并行调度、独占屏障、per-call 沙箱、超时、<code>concludesTurn</code> 语义与 Code Mode（把全部工具折叠为一个 <code>run_code</code> 工具）。详见 3.4。</p>
 <h2 id="15">1.5 一张图看分层依赖</h2>
-<div class="codehilite"><pre><span></span><code>apps/cli, apps/web（外表层）
+<div class="codehilite" style="background: #ffffff"><pre style="line-height: 125%;"><span></span><code>apps/cli, apps/web（外表层）
   └─ boot/app-boot, boot/cmdline（启动胶水）
       └─ bundle/base, headless, web-app（profile 补丁层）
           └─ packages/core/*（agent/session/tools/system-prompt/scope/agent-loop）

@@ -24,30 +24,30 @@
 <h2 id="5b1-skill">5b.1 技能域（skill）</h2>
 <h3 id="5b11-skillregistrypackagesskillskillsrcindexts">5b.1.1 注册表与<strong>三字段稳定排序</strong> <code>SkillRegistry</code>（<code>packages/skill/skill/src/index.ts</code>）</h3>
 <p><code>ctx.skills</code> 按层（project / runtime / user / bundled）收集候选，去重合并后喂给模型。同层内重名技能的胜负由<strong>三个键的字典序</strong>决定：候选 <code>rank</code>（越小越优先）→ <code>providerOrder</code>（服务级单调注册序）→ <code>localOrder</code>（同 provider 内的出现序）：</p>
-<div class="codehilite"><pre><span></span><code><span class="w">  </span><span class="c1">// packages/skill/skill/src/index.ts</span>
-<span class="w">  </span><span class="kd">function</span><span class="w"> </span><span class="nx">compareIndexedCandidates</span><span class="p">(</span><span class="nx">left</span><span class="o">:</span><span class="w"> </span><span class="kt">IndexedCandidate</span><span class="p">,</span><span class="w"> </span><span class="nx">right</span><span class="o">:</span><span class="w"> </span><span class="kt">IndexedCandidate</span><span class="p">)</span><span class="o">:</span><span class="w"> </span><span class="kt">number</span><span class="w"> </span><span class="p">{</span>
-<span class="w">    </span><span class="k">return</span><span class="w"> </span><span class="nx">left</span><span class="p">.</span><span class="nx">candidate</span><span class="p">.</span><span class="nx">rank</span><span class="w"> </span><span class="o">-</span><span class="w"> </span><span class="nx">right</span><span class="p">.</span><span class="nx">candidate</span><span class="p">.</span><span class="nx">rank</span>
-<span class="w">      </span><span class="o">||</span><span class="w"> </span><span class="nx">left</span><span class="p">.</span><span class="nx">providerOrder</span><span class="w"> </span><span class="o">-</span><span class="w"> </span><span class="nx">right</span><span class="p">.</span><span class="nx">providerOrder</span>
-<span class="w">      </span><span class="o">||</span><span class="w"> </span><span class="nx">left</span><span class="p">.</span><span class="nx">localOrder</span><span class="w"> </span><span class="o">-</span><span class="w"> </span><span class="nx">right</span><span class="p">.</span><span class="nx">localOrder</span>
-<span class="w">  </span><span class="p">}</span>
+<div class="codehilite" style="background: #ffffff"><pre style="line-height: 125%;"><span></span><code>  <span style="color: #177500">// packages/skill/skill/src/index.ts</span>
+  <span style="color: #A90D91">function</span> <span style="color: #000">compareIndexedCandidates</span>(<span style="color: #000">left:</span> <span style="color: #A90D91">IndexedCandidate</span>, <span style="color: #000">right:</span> <span style="color: #A90D91">IndexedCandidate</span>)<span style="color: #000">:</span> <span style="color: #A90D91">number</span> {
+    <span style="color: #A90D91">return</span> <span style="color: #000">left</span>.<span style="color: #000">candidate</span>.<span style="color: #000">rank</span> <span style="color: #000">-</span> <span style="color: #000">right</span>.<span style="color: #000">candidate</span>.<span style="color: #000">rank</span>
+      <span style="color: #000">||</span> <span style="color: #000">left</span>.<span style="color: #000">providerOrder</span> <span style="color: #000">-</span> <span style="color: #000">right</span>.<span style="color: #000">providerOrder</span>
+      <span style="color: #000">||</span> <span style="color: #000">left</span>.<span style="color: #000">localOrder</span> <span style="color: #000">-</span> <span style="color: #000">right</span>.<span style="color: #000">localOrder</span>
+  }
 </code></pre></div>
 
-<div class="codehilite"><pre><span></span><code><span class="w">  </span><span class="c1">// packages/skill/skill/src/index.ts</span>
-<span class="w">  </span><span class="k">private</span><span class="w"> </span><span class="k">async</span><span class="w"> </span><span class="nx">collectLayer</span><span class="p">(</span><span class="nx">layer</span><span class="o">:</span><span class="w"> </span><span class="kt">SkillLayer</span><span class="p">,</span><span class="w"> </span><span class="nx">options</span><span class="o">:</span><span class="w"> </span><span class="kt">SkillLookupOptions</span><span class="p">)</span><span class="o">:</span><span class="w"> </span><span class="nb">Promise</span><span class="o">&lt;</span><span class="nx">LayerCollectResult</span><span class="o">&gt;</span><span class="w"> </span><span class="p">{</span>
-<span class="w">    </span><span class="kd">const</span><span class="w"> </span><span class="nx">collected</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="k">await</span><span class="w"> </span><span class="k">this</span><span class="p">.</span><span class="nx">listLayerCandidates</span><span class="p">(</span><span class="nx">layer</span><span class="p">,</span><span class="w"> </span><span class="nx">options</span><span class="p">)</span>
-<span class="w">    </span><span class="nx">collected</span><span class="p">.</span><span class="nx">entries</span><span class="p">.</span><span class="nx">sort</span><span class="p">(</span><span class="nx">compareIndexedCandidates</span><span class="p">)</span>
-<span class="w">    </span><span class="kd">const</span><span class="w"> </span><span class="nx">seen</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="ow">new</span><span class="w"> </span><span class="nb">Set</span><span class="o">&lt;</span><span class="kt">string</span><span class="o">&gt;</span><span class="p">()</span>
-<span class="w">    </span><span class="k">for</span><span class="w"> </span><span class="p">(</span><span class="kd">const</span><span class="w"> </span><span class="nx">entry</span><span class="w"> </span><span class="k">of</span><span class="w"> </span><span class="nx">collected</span><span class="p">.</span><span class="nx">entries</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
-<span class="w">      </span><span class="kd">const</span><span class="w"> </span><span class="nx">skill</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="nx">entry</span><span class="p">.</span><span class="nx">candidate</span>
-<span class="w">      </span><span class="k">if</span><span class="w"> </span><span class="p">(</span><span class="nx">seen</span><span class="p">.</span><span class="nx">has</span><span class="p">(</span><span class="nx">skill</span><span class="p">.</span><span class="nx">name</span><span class="p">))</span><span class="w"> </span><span class="p">{</span>
-<span class="w">        </span><span class="k">this</span><span class="p">.</span><span class="nx">ctx</span><span class="p">.</span><span class="nx">logger</span><span class="p">.</span><span class="nx">warn</span><span class="p">(</span><span class="sb">`skill &quot;</span><span class="si">${</span><span class="nx">skill</span><span class="p">.</span><span class="nx">name</span><span class="si">}</span><span class="sb">&quot; from </span><span class="si">${</span><span class="nx">skill</span><span class="p">.</span><span class="nx">source</span><span class="si">}</span><span class="sb"> ignored because a higher-priority skill already exists`</span><span class="p">)</span>
-<span class="w">        </span><span class="k">continue</span>
-<span class="w">      </span><span class="p">}</span>
-<span class="w">      </span><span class="nx">seen</span><span class="p">.</span><span class="nx">add</span><span class="p">(</span><span class="nx">skill</span><span class="p">.</span><span class="nx">name</span><span class="p">)</span>
-<span class="w">      </span><span class="nx">result</span><span class="p">.</span><span class="nx">push</span><span class="p">(</span><span class="nx">entry</span><span class="p">)</span>
-<span class="w">    </span><span class="p">}</span>
-<span class="w">    </span><span class="k">return</span><span class="w"> </span><span class="p">{</span><span class="w"> </span><span class="nx">entries</span><span class="o">:</span><span class="w"> </span><span class="kt">result</span><span class="p">,</span><span class="w"> </span><span class="nx">cacheable</span><span class="o">:</span><span class="w"> </span><span class="kt">collected.cacheable</span><span class="w"> </span><span class="p">}</span>
-<span class="w">  </span><span class="p">}</span>
+<div class="codehilite" style="background: #ffffff"><pre style="line-height: 125%;"><span></span><code>  <span style="color: #177500">// packages/skill/skill/src/index.ts</span>
+  <span style="color: #A90D91">private</span> <span style="color: #A90D91">async</span> <span style="color: #000">collectLayer</span>(<span style="color: #000">layer:</span> <span style="color: #A90D91">SkillLayer</span>, <span style="color: #000">options:</span> <span style="color: #A90D91">SkillLookupOptions</span>)<span style="color: #000">:</span> <span style="color: #A90D91">Promise</span><span style="color: #000">&lt;LayerCollectResult&gt;</span> {
+    <span style="color: #A90D91">const</span> <span style="color: #000">collected</span> <span style="color: #000">=</span> <span style="color: #A90D91">await</span> <span style="color: #A90D91">this</span>.<span style="color: #000">listLayerCandidates</span>(<span style="color: #000">layer</span>, <span style="color: #000">options</span>)
+    <span style="color: #000">collected</span>.<span style="color: #000">entries</span>.<span style="color: #000">sort</span>(<span style="color: #000">compareIndexedCandidates</span>)
+    <span style="color: #A90D91">const</span> <span style="color: #000">seen</span> <span style="color: #000">=</span> <span style="color: #000">new</span> <span style="color: #A90D91">Set</span><span style="color: #000">&lt;</span><span style="color: #A90D91">string</span><span style="color: #000">&gt;</span>()
+    <span style="color: #A90D91">for</span> (<span style="color: #A90D91">const</span> <span style="color: #000">entry</span> <span style="color: #A90D91">of</span> <span style="color: #000">collected</span>.<span style="color: #000">entries</span>) {
+      <span style="color: #A90D91">const</span> <span style="color: #000">skill</span> <span style="color: #000">=</span> <span style="color: #000">entry</span>.<span style="color: #000">candidate</span>
+      <span style="color: #A90D91">if</span> (<span style="color: #000">seen</span>.<span style="color: #000">has</span>(<span style="color: #000">skill</span>.<span style="color: #000">name</span>)) {
+        <span style="color: #A90D91">this</span>.<span style="color: #000">ctx</span>.<span style="color: #000">logger</span>.<span style="color: #000">warn</span>(<span style="color: #C41A16">`skill &quot;${</span><span style="color: #000">skill</span>.<span style="color: #000">name</span><span style="color: #C41A16">}&quot; from ${</span><span style="color: #000">skill</span>.<span style="color: #000">source</span><span style="color: #C41A16">} ignored because a higher-priority skill already exists`</span>)
+        <span style="color: #A90D91">continue</span>
+      }
+      <span style="color: #000">seen</span>.<span style="color: #000">add</span>(<span style="color: #000">skill</span>.<span style="color: #000">name</span>)
+      <span style="color: #000">result</span>.<span style="color: #000">push</span>(<span style="color: #000">entry</span>)
+    }
+    <span style="color: #A90D91">return</span> { <span style="color: #000">entries:</span> <span style="color: #A90D91">result</span>, <span style="color: #000">cacheable:</span> <span style="color: #A90D91">collected.cacheable</span> }
+  }
 </code></pre></div>
 
 <p>讲解：<code>collectLayer</code> 先整体排序再扫重——<strong>排序稳定 + 首个获胜</strong>意味着「更高优先级的同名技能屏蔽低优先级」，被屏蔽者只发 warn 不报错（技能是增强物，不该因冲突拖垮会话）。rank 阶梯：运行期注册的默认 <code>RUNTIME_RANK = 250</code>，打包技能与本地 bundled 根默认 <code>BUNDLED_SKILL_RANK = 600</code>——同一层内运行时技能默认压过打包技能，provider 可显式声明任意 rank 覆盖。<code>cacheable</code> 标志让结果可被查询缓存复用，<code>signal</code> 中止检查贯穿收集（<code>throwIfAborted</code>），长收集可被取消。</p>
@@ -56,13 +56,13 @@
 <h2 id="5b2-interaction">5b.2 人机交互域（interaction）</h2>
 <h3 id="5b21-commandspackagesinteractioncommandssrcindexts">5b.2.1 命令注册表 <code>commands</code>（<code>packages/interaction/commands/src/index.ts</code>）</h3>
 <p>交互 UI 适配器共享的人类命令注册表：<code>/name</code> 式命令（<code>COMMAND_NAME = /^[a-z][a-z0-9_-]*$/u</code>）注册后由各 UI 派发。<code>CommandInvocation</code> 携带已写入 <code>command/run</code> 事件的配对 id、精确的 agent、原始输入与 UI 请求拥有的取消信号：</p>
-<div class="codehilite"><pre><span></span><code><span class="w">  </span><span class="c1">// packages/interaction/commands/src/index.ts</span>
-<span class="w">  </span><span class="k">export</span><span class="w"> </span><span class="kd">interface</span><span class="w"> </span><span class="nx">CommandInvocation</span><span class="w"> </span><span class="p">{</span>
-<span class="w">    </span><span class="k">readonly</span><span class="w"> </span><span class="nx">commandId</span><span class="o">:</span><span class="w"> </span><span class="kt">CommandId</span><span class="w">      </span><span class="c1">// 配对 id 已写入本调用的 command/run 事件</span>
-<span class="w">    </span><span class="k">readonly</span><span class="w"> </span><span class="nx">agent</span><span class="o">:</span><span class="w"> </span><span class="kt">Agent</span><span class="w">              </span><span class="c1">// 收到命令的精确 agent</span>
-<span class="w">    </span><span class="k">readonly</span><span class="w"> </span><span class="nx">rawInput</span><span class="o">:</span><span class="w"> </span><span class="kt">string</span><span class="w">          </span><span class="c1">// 命令名之后的原文，含分隔空白</span>
-<span class="w">    </span><span class="k">readonly</span><span class="w"> </span><span class="nx">signal</span><span class="o">:</span><span class="w"> </span><span class="kt">AbortSignal</span><span class="w">       </span><span class="c1">// 由派发 UI 请求拥有的取消信号</span>
-<span class="w">  </span><span class="p">}</span>
+<div class="codehilite" style="background: #ffffff"><pre style="line-height: 125%;"><span></span><code>  <span style="color: #177500">// packages/interaction/commands/src/index.ts</span>
+  <span style="color: #A90D91">export</span> <span style="color: #A90D91">interface</span> <span style="color: #000">CommandInvocation</span> {
+    <span style="color: #A90D91">readonly</span> <span style="color: #000">commandId:</span> <span style="color: #A90D91">CommandId</span>      <span style="color: #177500">// 配对 id 已写入本调用的 command/run 事件</span>
+    <span style="color: #A90D91">readonly</span> <span style="color: #000">agent:</span> <span style="color: #A90D91">Agent</span>              <span style="color: #177500">// 收到命令的精确 agent</span>
+    <span style="color: #A90D91">readonly</span> <span style="color: #000">rawInput:</span> <span style="color: #A90D91">string</span>          <span style="color: #177500">// 命令名之后的原文，含分隔空白</span>
+    <span style="color: #A90D91">readonly</span> <span style="color: #000">signal:</span> <span style="color: #A90D91">AbortSignal</span>       <span style="color: #177500">// 由派发 UI 请求拥有的取消信号</span>
+  }
 </code></pre></div>
 
 <p>讲解：实现建立在 <code>dsh-scope</code> 的 <code>NamedEntries</code>/<code>ScopedLayers</code> 之上——命令可按作用域分层覆盖（全局默认 vs 会话级自定义），<code>CommandId</code> 是 brand 类型防串用。命令的执行生命周期走会话事件（<code>command/run</code>），因此命令与工具调用一样可被审计、可被权限插件裁决。</p>
@@ -70,14 +70,14 @@
 <p>命名成组的权限裁决策略。<code>client.ts</code> 提供客户端侧查询接口，完善模式（第 2 章）里人机共治：预设把「读工作区文件、跑只读命令」等高频裁决折叠成一个可批处理的名字，减少打断。预设不可叠加出「更宽」——组合语义由 <code>types.ts</code> 保证收敛到最严单预设，防「两个宽松预设叠成放任」的经典漏洞。</p>
 <h3 id="5b23-tool-ask-userpackagesinteractiontool-ask-usersrcindexts">5b.2.3 提问工具 <code>tool-ask-user</code>（<code>packages/interaction/tool-ask-user/src/index.ts</code>）</h3>
 <p>模型面对用户的显式提问通道 <code>ask_user_question</code>，与 <code>ctx.userQuestions</code> 协作（<code>import '@deepseek-ai/dsh-user-questions'</code> 只做声明合并）：</p>
-<div class="codehilite"><pre><span></span><code><span class="w">  </span><span class="c1">// packages/interaction/tool-ask-user/src/index.ts</span>
-<span class="w">  </span><span class="kd">const</span><span class="w"> </span><span class="nx">description</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s1">&#39;Ask the user a concise question when you need confirmation, a choice, or missing information before proceeding. &#39;</span>
-<span class="w">    </span><span class="o">+</span><span class="w"> </span><span class="s1">&#39;Send one or more questions, each with a stable id that will be echoed in the answer.&#39;</span>
-<span class="w">  </span><span class="nx">ctx</span><span class="p">.</span><span class="nx">tools</span><span class="p">.</span><span class="nx">register</span><span class="p">(</span><span class="nx">defineTool</span><span class="p">({</span>
-<span class="w">    </span><span class="nx">name</span><span class="o">:</span><span class="w"> </span><span class="s1">&#39;ask_user_question&#39;</span><span class="p">,</span>
-<span class="w">    </span><span class="nx">parameters</span><span class="o">:</span><span class="w"> </span><span class="p">{</span><span class="w"> </span><span class="nx">questions</span><span class="o">:</span><span class="w"> </span><span class="p">{</span><span class="w"> </span><span class="kr">type</span><span class="o">:</span><span class="w"> </span><span class="s1">&#39;array&#39;</span><span class="p">,</span><span class="w"> </span><span class="nx">required</span><span class="o">:</span><span class="w"> </span><span class="kt">true</span><span class="p">,</span><span class="w"> </span><span class="nx">items</span><span class="o">:</span><span class="w"> </span><span class="p">{</span>
-<span class="w">      </span><span class="kr">type</span><span class="o">:</span><span class="w"> </span><span class="s1">&#39;object&#39;</span><span class="p">,</span><span class="w"> </span><span class="nx">properties</span><span class="o">:</span><span class="w"> </span><span class="p">{</span>
-<span class="w">        </span><span class="nx">id</span><span class="o">:</span><span class="w"> </span><span class="p">{</span><span class="w"> </span><span class="kr">type</span><span class="o">:</span><span class="w"> </span><span class="s1">&#39;string&#39;</span><span class="p">,</span><span class="w"> </span><span class="nx">required</span><span class="o">:</span><span class="w"> </span><span class="kt">true</span><span class="p">,</span><span class="w"> </span><span class="nx">description</span><span class="o">:</span><span class="w"> </span><span class="s1">&#39;Stable id for this question; echoed in the answer.&#39;</span><span class="w"> </span><span class="p">},</span>
+<div class="codehilite" style="background: #ffffff"><pre style="line-height: 125%;"><span></span><code>  <span style="color: #177500">// packages/interaction/tool-ask-user/src/index.ts</span>
+  <span style="color: #A90D91">const</span> <span style="color: #000">description</span> <span style="color: #000">=</span> <span style="color: #C41A16">&#39;Ask the user a concise question when you need confirmation, a choice, or missing information before proceeding. &#39;</span>
+    <span style="color: #000">+</span> <span style="color: #C41A16">&#39;Send one or more questions, each with a stable id that will be echoed in the answer.&#39;</span>
+  <span style="color: #000">ctx</span>.<span style="color: #000">tools</span>.<span style="color: #000">register</span>(<span style="color: #000">defineTool</span>({
+    <span style="color: #000">name:</span> <span style="color: #C41A16">&#39;ask_user_question&#39;</span>,
+    <span style="color: #000">parameters:</span> { <span style="color: #000">questions:</span> { <span style="color: #A90D91">type</span><span style="color: #000">:</span> <span style="color: #C41A16">&#39;array&#39;</span>, <span style="color: #000">required:</span> <span style="color: #A90D91">true</span>, <span style="color: #000">items:</span> {
+      <span style="color: #A90D91">type</span><span style="color: #000">:</span> <span style="color: #C41A16">&#39;object&#39;</span>, <span style="color: #000">properties:</span> {
+        <span style="color: #000">id:</span> { <span style="color: #A90D91">type</span><span style="color: #000">:</span> <span style="color: #C41A16">&#39;string&#39;</span>, <span style="color: #000">required:</span> <span style="color: #A90D91">true</span>, <span style="color: #000">description:</span> <span style="color: #C41A16">&#39;Stable id for this question; echoed in the answer.&#39;</span> },
 </code></pre></div>
 
 <p>讲解：一问一答带稳定 id，答案回显 id 使模型能把多条并发问题的回答精确配对——这与子智能体消息的 callId 关联是同一「结构化协程」思想。问题走队列（<code>user-questions</code>），UI 弹窗/终端渲染各自适配，工具层不感知 UI 形态。</p>
@@ -85,66 +85,66 @@
 <p><code>user-approval</code> 是敏感动作（升级、写非工作区路径、外部命令）的人类审批闸门，与 fs/bash 升级流（A 卷）对接：升级工具调用先到审批队列，批准才重解析策略。<code>user-questions</code> 是纯粹的<strong>问题队列服务</strong>（enqueue/resolve/cancel 生命周期），<code>tool-ask-user</code> 与 UI 都只碰它——队列与问题、答案与取消信号的配对都在这里，UI 换皮肤不影响语义。</p>
 <h2 id="5b3-workflow">5b.3 工作流域（workflow）</h2>
 <h3 id="5b31-workflowenginepackagesworkflowworkflowsrcindexts">5b.3.1 接缝 <code>WorkflowEngine</code>（<code>packages/workflow/workflow/src/index.ts</code>）</h3>
-<div class="codehilite"><pre><span></span><code><span class="w">  </span><span class="c1">// packages/workflow/workflow/src/index.ts</span>
-<span class="w">  </span><span class="cm">/** 契约：非法请求在发布前抛错；活的 run 归 holder 所有，result 永不 reject…… */</span>
-<span class="w">  </span><span class="k">export</span><span class="w"> </span><span class="k">abstract</span><span class="w"> </span><span class="kd">class</span><span class="w"> </span><span class="nx">WorkflowEngine</span><span class="w"> </span><span class="k">extends</span><span class="w"> </span><span class="nx">Service</span><span class="w"> </span><span class="p">{</span>
-<span class="w">    </span><span class="kr">constructor</span><span class="p">(</span><span class="nx">ctx</span><span class="o">:</span><span class="w"> </span><span class="kt">Context</span><span class="p">)</span><span class="w"> </span><span class="p">{</span><span class="w"> </span><span class="k">super</span><span class="p">(</span><span class="nx">ctx</span><span class="p">,</span><span class="w"> </span><span class="s1">&#39;workflowEngine&#39;</span><span class="p">)</span><span class="w"> </span><span class="p">}</span>
-<span class="w">    </span><span class="cm">/** Parse and execute a workflow script. */</span>
-<span class="w">    </span><span class="k">abstract</span><span class="w"> </span><span class="nx">start</span><span class="p">(</span><span class="nx">request</span><span class="o">:</span><span class="w"> </span><span class="kt">WorkflowStartRequest</span><span class="p">)</span><span class="o">:</span><span class="w"> </span><span class="nx">WorkflowRun</span>
-<span class="w">  </span><span class="p">}</span>
+<div class="codehilite" style="background: #ffffff"><pre style="line-height: 125%;"><span></span><code>  <span style="color: #177500">// packages/workflow/workflow/src/index.ts</span>
+  <span style="color: #177500">/** 契约：非法请求在发布前抛错；活的 run 归 holder 所有，result 永不 reject…… */</span>
+  <span style="color: #A90D91">export</span> <span style="color: #A90D91">abstract</span> <span style="color: #A90D91">class</span> <span style="color: #000">WorkflowEngine</span> <span style="color: #A90D91">extends</span> <span style="color: #000">Service</span> {
+    <span style="color: #A90D91">constructor</span>(<span style="color: #000">ctx:</span> <span style="color: #A90D91">Context</span>) { <span style="color: #A90D91">super</span>(<span style="color: #000">ctx</span>, <span style="color: #C41A16">&#39;workflowEngine&#39;</span>) }
+    <span style="color: #177500">/** Parse and execute a workflow script. */</span>
+    <span style="color: #A90D91">abstract</span> <span style="color: #000">start</span>(<span style="color: #000">request:</span> <span style="color: #A90D91">WorkflowStartRequest</span>)<span style="color: #000">:</span> <span style="color: #000">WorkflowRun</span>
+  }
 </code></pre></div>
 
 <p>讲解：<code>start</code> 拼接脚本与其 <code>args</code>，返回活的 <code>WorkflowRun</code>——<strong>result 永不 reject</strong>（成败都折叠进结果），取消与释放有界、释放等待子清理且不越界，<code>workflow/end</code> 恰好在结果定居时触发一次。生命周期监听者的失败被包含并记日志，不伤及 run 本身。</p>
 <h3 id="5b32-tool-workflowpackagesworkflowtool-workflowsrcindexts">5b.3.2 工具 <code>tool-workflow</code>（<code>packages/workflow/tool-workflow/src/index.ts</code>）</h3>
 <p>模型面 <code>workflow</code> 工具：跑一段 JS 编排脚本，扇出子智能体，返回脚本终值：</p>
-<div class="codehilite"><pre><span></span><code><span class="w">  </span><span class="c1">// packages/workflow/tool-workflow/src/index.ts（模块 doc + DESCRIPTION）</span>
-<span class="w">  </span><span class="c1">// The model-facing `workflow` tool: run a JavaScript orchestration script that fans out</span>
-<span class="w">  </span><span class="c1">// subagents, and return the script&#39;s final value. It owns the model-facing schema</span>
-<span class="w">  </span><span class="c1">// and run lifecycle; script …</span>
-<span class="w">  </span><span class="c1">// 描述：Run a JavaScript workflow script that orchestrates subagents at scale. Use this for</span>
-<span class="w">  </span><span class="c1">// work that fans out across many independent pieces — an audit over many files, a migration,</span>
-<span class="w">  </span><span class="c1">// multi-angle research, adversarial verification of findings — …</span>
+<div class="codehilite" style="background: #ffffff"><pre style="line-height: 125%;"><span></span><code>  <span style="color: #177500">// packages/workflow/tool-workflow/src/index.ts（模块 doc + DESCRIPTION）</span>
+  <span style="color: #177500">// The model-facing `workflow` tool: run a JavaScript orchestration script that fans out</span>
+  <span style="color: #177500">// subagents, and return the script&#39;s final value. It owns the model-facing schema</span>
+  <span style="color: #177500">// and run lifecycle; script …</span>
+  <span style="color: #177500">// 描述：Run a JavaScript workflow script that orchestrates subagents at scale. Use this for</span>
+  <span style="color: #177500">// work that fans out across many independent pieces — an audit over many files, a migration,</span>
+  <span style="color: #177500">// multi-angle research, adversarial verification of findings — …</span>
 </code></pre></div>
 
 <p>讲解：工具层持有 schema 与 run 生命周期（<code>tool-workflow/run-start</code> 事件带 runId/name 进会话日志）；脚本把「逐轮委托」压缩成「一次编排」。与 Ralph（5b.3.3）的分工：workflow 是同会话扇出，Ralph 是跨会话新鲜迭代。</p>
 <h3 id="5b33-tool-ralphfresh-agent-decodepackagesworkflowtool-ralphsrcindexts">5b.3.3 <code>tool-ralph</code>：<strong>fresh-agent 循环 + 整键 decode</strong>（<code>packages/workflow/tool-ralph/src/index.ts</code>）</h3>
 <p><code>ralph</code> 工具跑一个<strong>固定脚本、部署所有</strong>的前台循环：每轮启动一个全新子智能体，只携带不可变目标与上一轮的有界结构化交接；模型只提供数据，改不了循环、provider 路由、schema 或交接校验：</p>
-<div class="codehilite"><pre><span></span><code><span class="w">  </span><span class="c1">// packages/workflow/tool-ralph/src/index.ts</span>
-<span class="w">  </span><span class="kd">const</span><span class="w"> </span><span class="nx">RALPH_SCRIPT</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="nb">String</span><span class="p">.</span><span class="nx">raw</span><span class="sb">`</span>
-<span class="sb">  const reportSchema = {</span>
-<span class="sb">    type: &#39;object&#39;,</span>
-<span class="sb">    properties: {</span>
-<span class="sb">      status: { type: &#39;string&#39;, enum: [&#39;continue&#39;, &#39;complete&#39;, &#39;blocked&#39;] },</span>
-<span class="sb">      summary: { type: &#39;string&#39; }, …</span>
-<span class="sb">  `</span>
-<span class="w">  </span><span class="c1">// 系统提示词: &#39;You are one fresh worker in a foreground Ralph loop. You receive no parent</span>
-<span class="w">  </span><span class="c1">// conversation and no prior child session. Do not call the ralph tool: this round already is its worker.&#39;</span>
+<div class="codehilite" style="background: #ffffff"><pre style="line-height: 125%;"><span></span><code>  <span style="color: #177500">// packages/workflow/tool-ralph/src/index.ts</span>
+  <span style="color: #A90D91">const</span> <span style="color: #000">RALPH_SCRIPT</span> <span style="color: #000">=</span> <span style="color: #A90D91">String</span>.<span style="color: #000">raw</span><span style="color: #C41A16">`</span>
+<span style="color: #C41A16">  const reportSchema = {</span>
+<span style="color: #C41A16">    type: &#39;object&#39;,</span>
+<span style="color: #C41A16">    properties: {</span>
+<span style="color: #C41A16">      status: { type: &#39;string&#39;, enum: [&#39;continue&#39;, &#39;complete&#39;, &#39;blocked&#39;] },</span>
+<span style="color: #C41A16">      summary: { type: &#39;string&#39; }, …</span>
+<span style="color: #C41A16">  `</span>
+  <span style="color: #177500">// 系统提示词: &#39;You are one fresh worker in a foreground Ralph loop. You receive no parent</span>
+  <span style="color: #177500">// conversation and no prior child session. Do not call the ralph tool: this round already is its worker.&#39;</span>
 </code></pre></div>
 
-<div class="codehilite"><pre><span></span><code><span class="w">  </span><span class="c1">// packages/workflow/tool-ralph/src/index.ts</span>
-<span class="w">  </span><span class="kd">function</span><span class="w"> </span><span class="nx">validateReport</span><span class="p">(</span><span class="nx">report</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
-<span class="w">    </span><span class="k">if</span><span class="w"> </span><span class="p">(</span><span class="nx">report</span><span class="w"> </span><span class="o">===</span><span class="w"> </span><span class="kc">null</span><span class="w"> </span><span class="o">||</span><span class="w"> </span><span class="ow">typeof</span><span class="w"> </span><span class="nx">report</span><span class="w"> </span><span class="o">!==</span><span class="w"> </span><span class="s1">&#39;object&#39;</span><span class="w"> </span><span class="o">||</span><span class="w"> </span><span class="nb">Array</span><span class="p">.</span><span class="nx">isArray</span><span class="p">(</span><span class="nx">report</span><span class="p">))</span><span class="w"> </span><span class="p">{</span>
-<span class="w">      </span><span class="k">throw</span><span class="w"> </span><span class="ow">new</span><span class="w"> </span><span class="ne">Error</span><span class="p">(</span><span class="s1">&#39;Ralph child returned no structured round report&#39;</span><span class="p">)</span>
-<span class="w">    </span><span class="p">}</span>
-<span class="w">    </span><span class="k">if</span><span class="w"> </span><span class="p">(</span><span class="o">!</span><span class="nx">normalizedText</span><span class="p">(</span><span class="nx">report</span><span class="p">.</span><span class="nx">summary</span><span class="p">))</span><span class="w"> </span><span class="p">{</span><span class="w"> </span><span class="err">…</span><span class="w"> </span><span class="p">}</span>
-<span class="w">    </span><span class="k">if</span><span class="w"> </span><span class="p">(</span><span class="o">!</span><span class="nx">normalizedList</span><span class="p">(</span><span class="nx">report</span><span class="p">.</span><span class="nx">evidence</span><span class="p">)</span><span class="w"> </span><span class="o">||</span><span class="w"> </span><span class="o">!</span><span class="nx">normalizedList</span><span class="p">(</span><span class="nx">report</span><span class="p">.</span><span class="nx">nextSteps</span><span class="p">))</span><span class="w"> </span><span class="p">{</span><span class="w"> </span><span class="err">…</span><span class="w"> </span><span class="p">}</span>
-<span class="w">    </span><span class="k">if</span><span class="w"> </span><span class="p">(</span><span class="ow">typeof</span><span class="w"> </span><span class="nx">report</span><span class="p">.</span><span class="nx">blocker</span><span class="w"> </span><span class="o">!==</span><span class="w"> </span><span class="s1">&#39;string&#39;</span><span class="w"> </span><span class="o">||</span><span class="w"> </span><span class="nx">report</span><span class="p">.</span><span class="nx">blocker</span><span class="w"> </span><span class="o">!==</span><span class="w"> </span><span class="nx">report</span><span class="p">.</span><span class="nx">blocker</span><span class="p">.</span><span class="nx">trim</span><span class="p">())</span><span class="w"> </span><span class="p">{</span><span class="w"> </span><span class="err">…</span><span class="w"> </span><span class="p">}</span>
-<span class="w">    </span><span class="k">switch</span><span class="w"> </span><span class="p">(</span><span class="nx">report</span><span class="p">.</span><span class="nx">status</span><span class="p">)</span><span class="w"> </span><span class="p">{</span><span class="w"> </span><span class="k">case</span><span class="w"> </span><span class="s1">&#39;continue&#39;</span><span class="o">:</span><span class="w"> </span><span class="err">…</span><span class="w"> </span><span class="p">}</span>
+<div class="codehilite" style="background: #ffffff"><pre style="line-height: 125%;"><span></span><code>  <span style="color: #177500">// packages/workflow/tool-ralph/src/index.ts</span>
+  <span style="color: #A90D91">function</span> <span style="color: #000">validateReport</span>(<span style="color: #000">report</span>) {
+    <span style="color: #A90D91">if</span> (<span style="color: #000">report</span> <span style="color: #000">===</span> <span style="color: #A90D91">null</span> <span style="color: #000">||</span> <span style="color: #000">typeof</span> <span style="color: #000">report</span> <span style="color: #000">!==</span> <span style="color: #C41A16">&#39;object&#39;</span> <span style="color: #000">||</span> <span style="color: #A90D91">Array</span>.<span style="color: #000">isArray</span>(<span style="color: #000">report</span>)) {
+      <span style="color: #A90D91">throw</span> <span style="color: #000">new</span> <span style="color: #000">Error</span>(<span style="color: #C41A16">&#39;Ralph child returned no structured round report&#39;</span>)
+    }
+    <span style="color: #A90D91">if</span> (<span style="color: #000">!normalizedText</span>(<span style="color: #000">report</span>.<span style="color: #000">summary</span>)) { <span style="color: #000">…</span> }
+    <span style="color: #A90D91">if</span> (<span style="color: #000">!normalizedList</span>(<span style="color: #000">report</span>.<span style="color: #000">evidence</span>) <span style="color: #000">||</span> <span style="color: #000">!normalizedList</span>(<span style="color: #000">report</span>.<span style="color: #000">nextSteps</span>)) { <span style="color: #000">…</span> }
+    <span style="color: #A90D91">if</span> (<span style="color: #000">typeof</span> <span style="color: #000">report</span>.<span style="color: #000">blocker</span> <span style="color: #000">!==</span> <span style="color: #C41A16">&#39;string&#39;</span> <span style="color: #000">||</span> <span style="color: #000">report</span>.<span style="color: #000">blocker</span> <span style="color: #000">!==</span> <span style="color: #000">report</span>.<span style="color: #000">blocker</span>.<span style="color: #000">trim</span>()) { <span style="color: #000">…</span> }
+    <span style="color: #A90D91">switch</span> (<span style="color: #000">report</span>.<span style="color: #000">status</span>) { <span style="color: #A90D91">case</span> <span style="color: #C41A16">&#39;continue&#39;</span><span style="color: #000">:</span> <span style="color: #000">…</span> }
 </code></pre></div>
 
 <p>讲解：交接物是<strong>整键（整型）decode 的强校验 JSON</strong>——<code>normalizedText</code>/<code>normalizedList</code> 强制「非空、去首尾空白」，报错即失败该轮，绝不把脏数据结构传进下一轮。轮间边界=会话边界：每轮 fresh child 无父母对话、无前子会话，共享工作区是唯一持久记忆（「completion and blockers are worker reports, not independent evaluation」——完成与否以 worker 报告为准，不做第三方评测）。工具描述强制「仅在直接人类明确要求 Ralph/新鲜迭代时使用」，把这类昂贵循环与普通 goal 工具、纯扇出工作流划清边界。</p>
 <h3 id="5b34-workflow-worker-thread-json-packagesworkflowworkflow-worker-threadsrc">5b.3.4 <code>workflow-worker-thread</code>：<strong>标签+载荷双向协议与 JSON 投影桥接</strong>（<code>packages/workflow/workflow-worker-thread/src/*</code>）</h3>
 <p>worker 实现在新鲜 worker 的<strong>可逃逸 vm 上下文</strong>里执行模型脚本，<code>agent()</code> 调用桥回宿主子智能体；thread 防同步脚本阻塞宿主并允许强制终止——注释明言这是 containment 而非安全边界。两侧通信是<strong>枚举标签 + 载荷映射 + 派生消息联合</strong>的封闭协议：</p>
-<div class="codehilite"><pre><span></span><code><span class="w">  </span><span class="c1">// packages/workflow/workflow-worker-thread/src/protocol.ts</span>
-<span class="w">  </span><span class="k">export</span><span class="w"> </span><span class="kd">enum</span><span class="w"> </span><span class="nx">WorkerToHostType</span><span class="w"> </span><span class="p">{</span>
-<span class="w">    </span><span class="nx">Ready</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s1">&#39;ready&#39;</span><span class="p">,</span><span class="w">            </span><span class="c1">// 启动握手：会话已在监听，等待 Go</span>
-<span class="w">    </span><span class="nx">Phase</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s1">&#39;phase&#39;</span><span class="p">,</span><span class="w">            </span><span class="c1">// { title } 阶段标题</span>
-<span class="w">    </span><span class="nx">Log</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s1">&#39;log&#39;</span><span class="p">,</span><span class="w">                </span><span class="c1">// { message } 日志原文</span>
-<span class="w">    </span><span class="nx">AgentStart</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s1">&#39;agent-start&#39;</span><span class="p">,</span><span class="w"> </span><span class="c1">// { info } 子智能体调用开始（序号/标签/阶段/子 id）</span>
-<span class="w">    </span><span class="nx">AgentEnd</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s1">&#39;agent-end&#39;</span><span class="p">,</span><span class="w">     </span><span class="c1">// { info } 调用身份 + 结局</span>
-<span class="w">    </span><span class="nx">ChildStart</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s1">&#39;child-start&#39;</span><span class="p">,</span><span class="w"> </span><span class="c1">// { callId, request } RPC 关联 id + 请求</span>
-<span class="w">    </span><span class="nx">ChildDispose</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s1">&#39;child-dispose&#39;</span><span class="p">,</span><span class="w"> </span><span class="c1">// { callId }</span>
-<span class="w">  </span><span class="p">}</span>
+<div class="codehilite" style="background: #ffffff"><pre style="line-height: 125%;"><span></span><code>  <span style="color: #177500">// packages/workflow/workflow-worker-thread/src/protocol.ts</span>
+  <span style="color: #A90D91">export</span> <span style="color: #A90D91">enum</span> <span style="color: #000">WorkerToHostType</span> {
+    <span style="color: #000">Ready</span> <span style="color: #000">=</span> <span style="color: #C41A16">&#39;ready&#39;</span>,            <span style="color: #177500">// 启动握手：会话已在监听，等待 Go</span>
+    <span style="color: #000">Phase</span> <span style="color: #000">=</span> <span style="color: #C41A16">&#39;phase&#39;</span>,            <span style="color: #177500">// { title } 阶段标题</span>
+    <span style="color: #000">Log</span> <span style="color: #000">=</span> <span style="color: #C41A16">&#39;log&#39;</span>,                <span style="color: #177500">// { message } 日志原文</span>
+    <span style="color: #000">AgentStart</span> <span style="color: #000">=</span> <span style="color: #C41A16">&#39;agent-start&#39;</span>, <span style="color: #177500">// { info } 子智能体调用开始（序号/标签/阶段/子 id）</span>
+    <span style="color: #000">AgentEnd</span> <span style="color: #000">=</span> <span style="color: #C41A16">&#39;agent-end&#39;</span>,     <span style="color: #177500">// { info } 调用身份 + 结局</span>
+    <span style="color: #000">ChildStart</span> <span style="color: #000">=</span> <span style="color: #C41A16">&#39;child-start&#39;</span>, <span style="color: #177500">// { callId, request } RPC 关联 id + 请求</span>
+    <span style="color: #000">ChildDispose</span> <span style="color: #000">=</span> <span style="color: #C41A16">&#39;child-dispose&#39;</span>, <span style="color: #177500">// { callId }</span>
+  }
 </code></pre></div>
 
 <p>讲解：协议注释自述——「Payloads are plain JSON by construction for structured clone. Both directions are closed engine protocols whose receivers use <code>assertNever</code>; generic typed senders make tag/payload mismatches compile-time errors rather than silently skipped messages.」即：双向都是封闭协议，接收端 <code>assertNever</code> 穷尽、发送端泛型按标签绑载荷，<strong>标签/载荷错配是编译错误</strong>而非运行期静默丢消息。worker 内的 JSON 投影把 vm 里的任意值序列化投影回宿主会话事件（阶段、日志、子调用），宿主侧再以 session projection 还原成可审计的会话记录——这就是「脚本里发生了什么」能被 replay 重放的桥。</p>
@@ -153,13 +153,13 @@
 <h2 id="5b4-subagent">5b.4 子智能体域（subagent）</h2>
 <h3 id="5b41-subagentpackagessubagentsubagentsrcindexts">5b.4.1 主注册表 <code>subagent</code>（<code>packages/subagent/subagent/src/index.ts</code>）</h3>
 <p><code>ctx.subagents</code> 是<strong>命名 provider 注册表</strong>：spawn/fork/acp/dsh-sdk 等 provider 以唯一名字注册，调用方按名字选；形态刻意镜像 LLM adapter 注册表而非单一 executor 服务：</p>
-<div class="codehilite"><pre><span></span><code><span class="w">  </span><span class="c1">// packages/subagent/subagent/src/index.ts</span>
-<span class="w">  </span><span class="c1">// Service Definition for the subagent capability seam (`ctx.subagents`): a named-provider</span>
-<span class="w">  </span><span class="c1">// registry plus … providers coexist here: each registers under a unique name and a caller</span>
-<span class="w">  </span><span class="c1">// picks one by name. The shape mirrors the LLM adapter registry (`LlmRuntime.registerAdapter`),</span>
-<span class="w">  </span><span class="c1">// not the single-service bash executor.</span>
-<span class="w">  </span><span class="nx">registerProvider</span><span class="p">(</span><span class="nx">provider</span><span class="o">:</span><span class="w"> </span><span class="kt">SubagentProvider</span><span class="p">)</span><span class="o">:</span><span class="w"> </span><span class="p">()</span><span class="w"> </span><span class="p">=&gt;</span><span class="w"> </span><span class="ow">void</span><span class="w"> </span><span class="p">{</span><span class="w"> </span><span class="err">…</span><span class="w"> </span><span class="p">}</span>
-<span class="w">  </span><span class="nx">registerContinuableSetup</span><span class="p">(</span><span class="nx">contribution</span><span class="o">:</span><span class="w"> </span><span class="kt">ContinuableSetupContribution</span><span class="p">)</span><span class="o">:</span><span class="w"> </span><span class="p">()</span><span class="w"> </span><span class="p">=&gt;</span><span class="w"> </span><span class="ow">void</span><span class="w"> </span><span class="p">{</span><span class="w"> </span><span class="err">…</span><span class="w"> </span><span class="p">}</span>
+<div class="codehilite" style="background: #ffffff"><pre style="line-height: 125%;"><span></span><code>  <span style="color: #177500">// packages/subagent/subagent/src/index.ts</span>
+  <span style="color: #177500">// Service Definition for the subagent capability seam (`ctx.subagents`): a named-provider</span>
+  <span style="color: #177500">// registry plus … providers coexist here: each registers under a unique name and a caller</span>
+  <span style="color: #177500">// picks one by name. The shape mirrors the LLM adapter registry (`LlmRuntime.registerAdapter`),</span>
+  <span style="color: #177500">// not the single-service bash executor.</span>
+  <span style="color: #000">registerProvider</span>(<span style="color: #000">provider:</span> <span style="color: #A90D91">SubagentProvider</span>)<span style="color: #000">:</span> () =&gt; <span style="color: #000">void</span> { <span style="color: #000">…</span> }
+  <span style="color: #000">registerContinuableSetup</span>(<span style="color: #000">contribution:</span> <span style="color: #A90D91">ContinuableSetupContribution</span>)<span style="color: #000">:</span> () =&gt; <span style="color: #000">void</span> { <span style="color: #000">…</span> }
 </code></pre></div>
 
 <p>讲解：注册表之上还有<strong>可延续子操作（continuable）</strong>登记——背景子智能体的「继续发消息/打断」能力由 provider 自声明，不是注册表内置猜测。<code>subagentTimingProjectionDefinition</code>/<code>subagentIdentityProjectionDefinition</code> 两个 session projection 把子调用时序与身份投影进会话记录（与 workflow 的 JSON 投影桥同一机制家族）。provider 离开注册表时仍在跑的 run 继续归 holder 所有——注册表只管发现，不管已发布 run 的生死。</p>
@@ -167,11 +167,11 @@
 
 <h3 id="5b42-subagent-in-process-driverpackagessubagentsubagent-in-process-driversrcindexts">5b.4.2 共享一次驱动 <code>subagent-in-process-driver</code>（<code>packages/subagent/subagent-in-process-driver/src/index.ts</code>）</h3>
 <p>spawn 与 fork 两个 provider 共用的<strong>单次运行驱动</strong>：</p>
-<div class="codehilite"><pre><span></span><code><span class="w">  </span><span class="c1">// packages/subagent/subagent-in-process-driver/src/index.ts</span>
-<span class="w">  </span><span class="k">export</span><span class="w"> </span><span class="kd">interface</span><span class="w"> </span><span class="nx">InProcessRunOptions</span><span class="w"> </span><span class="p">{</span>
-<span class="w">    </span><span class="cm">/** Completed-turn seed for fork, or undefined for a fresh spawn. */</span>
-<span class="w">    </span><span class="k">readonly</span><span class="w"> </span><span class="nx">seed?</span><span class="o">:</span><span class="w"> </span><span class="kt">SessionEvent</span><span class="p">[]</span>
-<span class="w">  </span><span class="p">}</span>
+<div class="codehilite" style="background: #ffffff"><pre style="line-height: 125%;"><span></span><code>  <span style="color: #177500">// packages/subagent/subagent-in-process-driver/src/index.ts</span>
+  <span style="color: #A90D91">export</span> <span style="color: #A90D91">interface</span> <span style="color: #000">InProcessRunOptions</span> {
+    <span style="color: #177500">/** Completed-turn seed for fork, or undefined for a fresh spawn. */</span>
+    <span style="color: #A90D91">readonly</span> <span style="color: #000">seed?:</span> <span style="color: #A90D91">SessionEvent</span>[]
+  }
 </code></pre></div>
 
 <p>讲解：agent 工厂的创建事务拥有未发布 setup 与回滚；发布后唯一的静止生命周期 owner 是 provider 调用者持有的 <code>AgentHandle</code>。<strong>可延续子智能体永不走这里</strong>——continuation 管理器直接组合并驱动它们——所以此驱动恰好拥有「一轮、一结果」的语义。fork 与 spawn 的区别收敛成一个可选 <code>seed</code>（已完成的轮事件），真正共享的是驱动本体。</p>
@@ -179,14 +179,14 @@
 <p>二者的插件名与默认 provider 名（<code>spawn</code> / <code>fork</code>）在各自包中声明，工厂经共享驱动发布。spawn 起全新孩子（无种子），fork 用父会话的已定轮做种子续写（<code>seed: SessionEvent[]</code>），并带 fork 一致性门（注册表 5b.4.1 头注释：gate 证明值在 fork 种子之后——防把孩子未经历过的父侧状态喂进去）。</p>
 <h3 id="5b45-subagent-dsh-sdkstdio-json-rpc-runtimepackagessubagentsubagent-dsh-sdksrcrunts">5b.4.5 <code>subagent-dsh-sdk</code>：<strong>stdio JSON-RPC 子 runtime</strong>（<code>packages/subagent/subagent-dsh-sdk/src/run.ts</code>）</h3>
 <p>驱动一个<strong>全新进程的 DeepSeek Harness runtime</strong>：child 就是 <code>dsh-jsonrpc-agent</code>（或打包 exe），通过 stdio JSON-RPC（<code>@deepseek-ai/dsh-sdk-client</code>）受控：</p>
-<div class="codehilite"><pre><span></span><code><span class="w">  </span><span class="c1">// packages/subagent/subagent-dsh-sdk/src/run.ts（模块 doc）</span>
-<span class="w">  </span><span class="c1">// Fresh-process SDK subagent client. Drives one child DeepSeek Harness</span>
-<span class="w">  </span><span class="c1">// runtime over stdio JSON-RPC through `@deepseek-ai/dsh-sdk-client` and owns</span>
-<span class="w">  </span><span class="c1">// cancellation and quiescent disposal. Structure mirrors the ACP backend:</span>
-<span class="w">  </span><span class="c1">// publish after the child handshake, flatten child failures into stop reasons,</span>
-<span class="w">  </span><span class="c1">// tear down to quiescence. The child is spawned BY the SDK client rather than</span>
-<span class="w">  </span><span class="c1">// through `ctx.subprocess` — the subprocess seam&#39;s documented exception for</span>
-<span class="w">  </span><span class="c1">// SDK-managed transports — so this driver applies the seam&#39;s shared env scrub itself.</span>
+<div class="codehilite" style="background: #ffffff"><pre style="line-height: 125%;"><span></span><code>  <span style="color: #177500">// packages/subagent/subagent-dsh-sdk/src/run.ts（模块 doc）</span>
+  <span style="color: #177500">// Fresh-process SDK subagent client. Drives one child DeepSeek Harness</span>
+  <span style="color: #177500">// runtime over stdio JSON-RPC through `@deepseek-ai/dsh-sdk-client` and owns</span>
+  <span style="color: #177500">// cancellation and quiescent disposal. Structure mirrors the ACP backend:</span>
+  <span style="color: #177500">// publish after the child handshake, flatten child failures into stop reasons,</span>
+  <span style="color: #177500">// tear down to quiescence. The child is spawned BY the SDK client rather than</span>
+  <span style="color: #177500">// through `ctx.subprocess` — the subprocess seam&#39;s documented exception for</span>
+  <span style="color: #177500">// SDK-managed transports — so this driver applies the seam&#39;s shared env scrub itself.</span>
 </code></pre></div>
 
 <p>讲解：子进程由 SDK client 直接 spawn 而非 <code>ctx.subprocess</code>——这是子进程接缝<strong>文档化的例外</strong>（SDK 自管传输），代价是驱动要自己执行接缝的环境清洗（env scrub），防子 runtime 继承宿主的敏感环境变量串到父会话上下文之外。执行后握手才发布（publish after handshake），失败折叠成 stop reason，拆除到静止。</p>
@@ -195,10 +195,10 @@
 <h3 id="5b49-tool-subagentpackagessubagenttool-subagentsrcindexts">5b.4.9 工具 <code>tool-subagent</code>（<code>packages/subagent/tool-subagent/src/index.ts</code>）</h3>
 <p>模型面 <code>subagent</code> 工具：<code>provider</code> 参数选注册表名（<code>spawn</code>/<code>acp</code>/…），<code>run_in_background</code>（默认 true）决定前台聚合还是后台作业；<code>continuable</code> 默认后台并要求 provider 自证支持延续——工具层不内置任何 provider 的知识。</p>
 <h3 id="5b410-tool-subagent-controlsend_message-packagessubagenttool-subagent-controlsrcindexts">5b.4.10 <code>tool-subagent-control</code>：<strong>send_message 投递即确认</strong>（<code>packages/subagent/tool-subagent-control/src/index.ts</code>）</h3>
-<div class="codehilite"><pre><span></span><code><span class="w">  </span><span class="c1">// packages/subagent/tool-subagent-control/src/index.ts（描述原文）</span>
-<span class="w">  </span><span class="c1">// &#39;Send a message to a background subagent by its subagent id, continuing the same conversation. It &#39;</span>
-<span class="w">  </span><span class="c1">// + &#39;… subagent — only confirmation that the message was delivered — so use it to give it more work. A &#39;</span>
-<span class="w">  </span><span class="c1">// + &#39;failure means the message was NOT delivered.&#39;</span>
+<div class="codehilite" style="background: #ffffff"><pre style="line-height: 125%;"><span></span><code>  <span style="color: #177500">// packages/subagent/tool-subagent-control/src/index.ts（描述原文）</span>
+  <span style="color: #177500">// &#39;Send a message to a background subagent by its subagent id, continuing the same conversation. It &#39;</span>
+  <span style="color: #177500">// + &#39;… subagent — only confirmation that the message was delivered — so use it to give it more work. A &#39;</span>
+  <span style="color: #177500">// + &#39;failure means the message was NOT delivered.&#39;</span>
 </code></pre></div>
 
 <p>讲解：<code>send_message</code> 的返回值<strong>只是投递确认，不是处理结果</strong>——语义被写死在工具描述里，明确禁止模型把「已投递」误读成「已完成」。配套 <code>interrupt_agent</code> 请求取消当前轮：排队中的消息保持停驻等后续 send_message，子智能体自己起的子智能体继续跑——打断是有界语义，不级联。描述里这类反误导措辞是工具层可信度设计的一等公民。</p>
@@ -207,10 +207,10 @@
 <h2 id="5b5-preset">5b.5 预设域（preset）</h2>
 <h3 id="5b51-agent-presetspackagespresetagent-presetssrc">5b.5.1 <code>agent-presets</code>（<code>packages/preset/agent-presets/src/*</code>）</h3>
 <p>预设 = 一段<strong>挂载进组合的 <code>cordis.yml</code> 子树</strong>。<code>mount.ts</code> 的关键语义是<strong>常设作用域挂载</strong>：</p>
-<div class="codehilite"><pre><span></span><code><span class="w">  </span><span class="c1">// packages/preset/agent-presets/src/index.ts（mount doc 摘）</span>
-<span class="w">  </span><span class="c1">// …preset `cordis.yml`, mounted ONCE per preset under a standing scope and …</span>
-<span class="w">  </span><span class="c1">// The standing mount is what makes a preset one composition rather than one …</span>
-<span class="w">  </span><span class="c1">// agent joins by having its scope key parented to the mount&#39;s …</span>
+<div class="codehilite" style="background: #ffffff"><pre style="line-height: 125%;"><span></span><code>  <span style="color: #177500">// packages/preset/agent-presets/src/index.ts（mount doc 摘）</span>
+  <span style="color: #177500">// …preset `cordis.yml`, mounted ONCE per preset under a standing scope and …</span>
+  <span style="color: #177500">// The standing mount is what makes a preset one composition rather than one …</span>
+  <span style="color: #177500">// agent joins by having its scope key parented to the mount&#39;s …</span>
 </code></pre></div>
 
 <p>讲解：Include 把预设的插件/工具/指令树挂进常设作用域，agent 加入的方式是<strong>把自身 scope key 置为挂载点的子级</strong>——因此预设的配置、discovery、session 装配（<code>discovery.ts</code>/<code>session.ts</code>）都是组合的一部分，而非运行时拷贝。卸载预设即整棵子树消失，热重载安全。</p>

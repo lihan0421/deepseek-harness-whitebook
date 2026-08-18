@@ -64,7 +64,7 @@
 <p>恢复力来自"脚本即测试"与"文档即契约"：<code>run-gates.ts</code> 把所有 <code>check:ci:*</code> lane 组装成一个可本地重放的关卡序列，<code>ci-workflow.spec.ts</code> 静态断言 CI 工作流文件与 lane 清单一致——CI 配置漂移本身也会红。</p>
 <h2 id="82-tsdown-pnpm-workspace">8.2 构建链路：tsdown 双面 + pnpm workspace 白名单</h2>
 <p>根 <code>package.json</code> 的构建分两派（<code>DSH_BUILD_FACE</code>）：<strong>host 面</strong>走 <code>tsc -b tsconfig.host.json &amp;&amp; tsdown --env.DSH_BUILD_FACE host</code>，<strong>client 面</strong>走 <code>tsc -b tsconfig.client.json &amp;&amp; tsdown --env.DSH_BUILD_FACE client</code>，最后 <code>pnpm --filter @deepseek-ai/dsh-web-frontend run build</code> 产出浏览器应用。每个包自带 <code>tsdown.config.ts</code>（client 包是 <code>tsdown.client.ts</code>），typert 的 <code>typertPlugin</code> 作为 rolldown 插件在打包时把装饰器降级并<strong>按 face 发出 Host-for-Client 产物</strong>（见 §6.14）。</p>
-<div class="codehilite"><pre><span></span><code>// package.json（根）—— 构建脚本即架构陈述
+<div class="codehilite" style="background: #ffffff"><pre style="line-height: 125%;"><span></span><code>// package.json（根）—— 构建脚本即架构陈述
 &quot;build&quot;: &quot;npm run build:lib &amp;&amp; npm run build:web&quot;,
 &quot;build:lib:host&quot;: &quot;tsc -b tsconfig.host.json &amp;&amp; tsdown --env.DSH_BUILD_FACE host&quot;,
 &quot;build:lib:client&quot;: &quot;tsc -b tsconfig.client.json &amp;&amp; tsdown --env.DSH_BUILD_FACE client&quot;,
@@ -72,23 +72,23 @@
 </code></pre></div>
 
 <p>依赖侧是 <strong>pnpm workspace + overrides vendored + allowBuilds 白名单</strong>三重约束（<code>pnpm-workspace.yaml</code>）：</p>
-<div class="codehilite"><pre><span></span><code><span class="c1"># pnpm-workspace.yaml</span>
-<span class="nt">packages</span><span class="p">:</span>
-<span class="w">  </span><span class="p p-Indicator">-</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">vendor/*</span><span class="w">            </span><span class="c1"># vendored 框架源码（cosmokit、schemastery）也是 workspace 成员</span>
-<span class="w">  </span><span class="p p-Indicator">-</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">packages/*/*</span>
-<span class="w">  </span><span class="p p-Indicator">-</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">native/landlock-run</span>
-<span class="w">  </span><span class="p p-Indicator">-</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">apps/*</span>
-<span class="w">  </span><span class="p p-Indicator">-</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">python/sdk-runtime</span><span class="w">  </span><span class="c1"># 单 exe 部署根：纯依赖清单，闭包即产物</span>
-<span class="nt">overrides</span><span class="p">:</span>
-<span class="w">  </span><span class="s">&#39;@deepseek-ai/cosmokit&#39;</span><span class="p p-Indicator">:</span><span class="w"> </span><span class="s">&#39;link:vendor/cosmokit&#39;</span><span class="w">     </span><span class="c1"># 本地钉死 vendored 源码</span>
-<span class="w">  </span><span class="s">&#39;@deepseek-ai/schemastery&#39;</span><span class="p p-Indicator">:</span><span class="w"> </span><span class="s">&#39;link:vendor/schemastery&#39;</span>
-<span class="nt">allowBuilds</span><span class="p">:</span><span class="w">  </span><span class="c1"># pnpm 10 strictDepBuilds：未列出的 install 脚本 = 硬错误（默认拒绝）</span>
-<span class="w">  </span><span class="nt">esbuild</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">true</span>
-<span class="w">  </span><span class="nt">lefthook</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">true</span>
-<span class="w">  </span><span class="nt">node-pty</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">true</span>
-<span class="w">  </span><span class="nt">koffi</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">true</span>
-<span class="w">  </span><span class="s">&#39;@google/genai&#39;</span><span class="p p-Indicator">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">false</span><span class="w">    </span><span class="c1"># 有脚本但都是 no-op，显式拒绝</span>
-<span class="w">  </span><span class="nt">protobufjs</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">false</span>
+<div class="codehilite" style="background: #ffffff"><pre style="line-height: 125%;"><span></span><code><span style="color: #177500"># pnpm-workspace.yaml</span>
+<span style="color: #000">packages</span>:
+  - <span style="color: #1C01CE">vendor/*</span>            <span style="color: #177500"># vendored 框架源码（cosmokit、schemastery）也是 workspace 成员</span>
+  - <span style="color: #1C01CE">packages/*/*</span>
+  - <span style="color: #1C01CE">native/landlock-run</span>
+  - <span style="color: #1C01CE">apps/*</span>
+  - <span style="color: #1C01CE">python/sdk-runtime</span>  <span style="color: #177500"># 单 exe 部署根：纯依赖清单，闭包即产物</span>
+<span style="color: #000">overrides</span>:
+  <span style="color: #C41A16">&#39;@deepseek-ai/cosmokit&#39;</span>: <span style="color: #C41A16">&#39;link:vendor/cosmokit&#39;</span>     <span style="color: #177500"># 本地钉死 vendored 源码</span>
+  <span style="color: #C41A16">&#39;@deepseek-ai/schemastery&#39;</span>: <span style="color: #C41A16">&#39;link:vendor/schemastery&#39;</span>
+<span style="color: #000">allowBuilds</span>:  <span style="color: #177500"># pnpm 10 strictDepBuilds：未列出的 install 脚本 = 硬错误（默认拒绝）</span>
+  <span style="color: #000">esbuild</span>: <span style="color: #1C01CE">true</span>
+  <span style="color: #000">lefthook</span>: <span style="color: #1C01CE">true</span>
+  <span style="color: #000">node-pty</span>: <span style="color: #1C01CE">true</span>
+  <span style="color: #000">koffi</span>: <span style="color: #1C01CE">true</span>
+  <span style="color: #C41A16">&#39;@google/genai&#39;</span>: <span style="color: #1C01CE">false</span>    <span style="color: #177500"># 有脚本但都是 no-op，显式拒绝</span>
+  <span style="color: #000">protobufjs</span>: <span style="color: #1C01CE">false</span>
 </code></pre></div>
 
 <p><code>examples/</code> 以"只解析依赖、不参与构建"的方式加入 workspace（tsdown 的显式 glob 排除它们），使 demo 可以走真实包 <code>exports→lib</code> 解析而无需为 demo 构建。</p>
@@ -107,7 +107,7 @@
 <p>复用层是 <code>packages/test-support/</code> 六个包（§6.16）：<code>llm-mock-server</code> 提供 24 项行为故障谱，<code>llm-replay</code> 提供录制/回放，<code>acp-snapshot</code> 提供场景套件工厂，<code>agent-loop-testkit</code> 提供 agent 循环依赖挂载，<code>client-runtime</code> 提供测试 runtime，<code>loader-smoke</code> 提供模式感知启动解析——金字塔上层（e2e、快照、perf）全部站在同一套夹具上。<code>coverage-exempt.ts</code> 显式登记 heavy 套件在 <code>DSH_COVERAGE_EXEMPT_HEAVY</code> 下的豁免。</p>
 <h2 id="84-ci-linux-windows">8.4 CI 双场：Linux 企业场 + Windows 原生场</h2>
 <p><code>.github/workflows/</code> 16 条流水线构成双场格局。<strong>主场 Linux</strong>：<code>ci.yml</code> 的 enterprise 作业（static / coverage / consumers）跑在带 failover 池的 runner 上（<code>vm-backup</code> 池接管即故障切换，无需改工作流），每个兼容性契约（Node 版本矩阵）一条独立 hosted 作业；<strong>Windows 场</strong>：<code>windows-native</code> 作业保有完整原生内核清单，配套 <code>check:windows-blocking / windows-complete / windows-observational</code> 三级门禁（<code>check:windows-wine</code> 用 wine 在 Linux 上预演 Windows 门禁），Node-pty 的 ConPTY、koffi 的 <code>MoveFileExW</code> 写穿发布这类平台行为只在真 Windows 上验证。门禁集中在 <code>pnpm run check:ci</code> 一个入口：</p>
-<div class="codehilite"><pre><span></span><code>// package.json —— 门禁 lane 即 CI 作业清单（run-gates.ts 驱动）
+<div class="codehilite" style="background: #ffffff"><pre style="line-height: 125%;"><span></span><code>// package.json —— 门禁 lane 即 CI 作业清单（run-gates.ts 驱动）
 &quot;check:all&quot;: &quot;tsx scripts/run-gates.ts check-all&quot;,
 &quot;check:ci&quot;: &quot;tsx scripts/run-gates.ts ci-primary&quot;,
 &quot;check:ci:linux-primary&quot;: &quot;tsx scripts/run-gates.ts ci-linux-primary&quot;,
@@ -122,9 +122,9 @@
 <p><strong>AGENTS.md</strong> 分层存在：根、<code>packages/</code>、<code>scripts/</code>、<code>native/landlock-run/</code> 各有自己的 AGENTS.md，向 agent（和人类）声明该层的不变量——例如 scripts/AGENTS.md 规定 beam 成对模式，examples/AGENTS.md 声明"只解析依赖、非构建目标"。</p>
 <p><strong>tsconfig 分叉</strong>是双面架构的类型系统投影：<code>tsconfig.json</code> 聚合 <code>tsconfig.host.json</code> 与 <code>tsconfig.client.json</code> 两个检查单元，因为<strong>两侧在同一个 key 下合并 cordis Context（sessions、loader）却提供不同服务，一个程序无法同时看到两边</strong>；重叠叶包（session/llm/tools/apiproxy 等）构建一次、由每侧的引用共享（<code>tsconfig.base.client.json</code> 从客户端视角约束浏览器纯度）。<code>tsconfig.host.json</code> 的注释直接说明："Split from the host aggregate because both sides merge cordis Context under the same keys ... one program cannot see both."</p>
 <p><strong>docs i18n 三语机制</strong>：每个文档三件套 <code>*.md</code>（英文）+ <code>*.zh.md</code>（中文）+ <code>*.i18n.yaml</code>（配对一致性记录）；<code>CONTRIBUTING.i18n.yaml</code> 存两侧 git blob hash，编辑任一侧后须带另一侧并 <code>pnpm run verify-translation-pairing --write</code> 重录：</p>
-<div class="codehilite"><pre><span></span><code><span class="c1"># CONTRIBUTING.i18n.yaml —— 双语配对一致性凭据</span>
-<span class="nt">CONTRIBUTING.md</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">9f30e23a6d9567db7d6097cb82e481b16dda299e</span>
-<span class="nt">CONTRIBUTING.zh.md</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">35eb0b87fc4d9af11bef616039570dc5e6a1b309</span>
+<div class="codehilite" style="background: #ffffff"><pre style="line-height: 125%;"><span></span><code><span style="color: #177500"># CONTRIBUTING.i18n.yaml —— 双语配对一致性凭据</span>
+<span style="color: #000">CONTRIBUTING.md</span>: <span style="color: #1C01CE">9f30e23a6d9567db7d6097cb82e481b16dda299e</span>
+<span style="color: #000">CONTRIBUTING.zh.md</span>: <span style="color: #1C01CE">35eb0b87fc4d9af11bef616039570dc5e6a1b309</span>
 </code></pre></div>
 
 <p>中文与英文<strong>平等权威</strong>（不是翻译关系），hash 对不上就红。<code>gen-translation-brief.ts</code> / <code>translation-pairing.ts</code> / <code>paired-markdown-derivatives.ts</code> 是这套机制的生成与校验端。</p>
@@ -137,25 +137,25 @@
 </ul>
 <h2 id="87">8.7 本章参考命令</h2>
 <p>以下命令全部取自根 <code>package.json</code> 与 <code>pnpm-workspace.yaml</code>（仓库要求 <code>pnpm@11.7.0</code>，见 <code>packageManager</code> 字段）：</p>
-<div class="codehilite"><pre><span></span><code><span class="c1"># 1. 安装依赖（pnpm 10 严格构建白名单 + vendored overrides 在此生效）</span>
-pnpm<span class="w"> </span>install
+<div class="codehilite" style="background: #ffffff"><pre style="line-height: 125%;"><span></span><code><span style="color: #177500"># 1. 安装依赖（pnpm 10 严格构建白名单 + vendored overrides 在此生效）</span>
+pnpm install
 
-<span class="c1"># 2. 跑默认单元测试（vitest，六套配置中最大的一层）</span>
-pnpm<span class="w"> </span>run<span class="w"> </span><span class="nb">test</span>
+<span style="color: #177500"># 2. 跑默认单元测试（vitest，六套配置中最大的一层）</span>
+pnpm run <span style="color: #A90D91">test</span>
 
-<span class="c1"># 3. 构建全部包（host 面 + client 面 + web 前端，产物被 web/snapshot/perf 测试依赖）</span>
-pnpm<span class="w"> </span>run<span class="w"> </span>build
+<span style="color: #177500"># 3. 构建全部包（host 面 + client 面 + web 前端，产物被 web/snapshot/perf 测试依赖）</span>
+pnpm run build
 
-<span class="c1"># 4. 跑浏览器层测试（先构建再测已构建产物；DSH_SNAPSHOT=refresh 可重录快照）</span>
-pnpm<span class="w"> </span>run<span class="w"> </span>test:web
+<span style="color: #177500"># 4. 跑浏览器层测试（先构建再测已构建产物；DSH_SNAPSHOT=refresh 可重录快照）</span>
+pnpm run test:web
 
-<span class="c1"># 5. 跑完整门禁序列（= CI 主 lane 的本地可重放版本，含 static/coverage/snapshot/artifacts/consumers）</span>
-pnpm<span class="w"> </span>run<span class="w"> </span>check:ci
+<span style="color: #177500"># 5. 跑完整门禁序列（= CI 主 lane 的本地可重放版本，含 static/coverage/snapshot/artifacts/consumers）</span>
+pnpm run check:ci
 
-<span class="c1"># 可选：端到端（起真进程）、快照、压力</span>
-pnpm<span class="w"> </span>run<span class="w"> </span>test:e2e
-pnpm<span class="w"> </span>run<span class="w"> </span>test:snapshot
-pnpm<span class="w"> </span>run<span class="w"> </span>test:web:stress
+<span style="color: #177500"># 可选：端到端（起真进程）、快照、压力</span>
+pnpm run test:e2e
+pnpm run test:snapshot
+pnpm run test:web:stress
 </code></pre></div>
 <hr>
 <div style="display:flex;justify-content:space-between;font-size:.9rem">

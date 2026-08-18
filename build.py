@@ -53,6 +53,11 @@ MD = markdown.Markdown(
         "codehilite": {
             "guess_lang": False,
             "css_class": "codehilite",
+            # Inline light-theme token colors (xcode), so pages render readable
+            # in any environment (GitHub safe preview, offline) without shipping
+            # a separate Pygments CSS file.
+            "noclasses": True,
+            "pygments_style": "xcode",
         },
         "toc": {
             "permalink": False,

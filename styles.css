@@ -10,8 +10,8 @@
   --line: #d0d7de;
   --accent: #1668e3;
   --accent-ink: #ffffff;
-  --code-bg: #1f2428;
-  --code-ink: #e6edf3;
+  --code-bg: #f6f8fa;
+  --code-ink: #1f2328;
   --diag-bg: #f6f8ff;
   --diag-border: #b6c6e8;
   --box-a: #e8f0fe; --box-a-bd: #3b6fd4; --box-a-tx: #0f2f6e;
@@ -70,18 +70,19 @@ th, td { border: 1px solid var(--line); padding: 8px 10px; text-align: left; ver
 th { background: #f2f4f7; font-weight: 600; }
 
 /* ===== code ===== */
-pre.codehilite, pre > code {
+pre {
   background: var(--code-bg) !important; color: var(--code-ink);
   border-radius: 8px; padding: 16px 18px; overflow-x: auto;
-  font: 13.5px/1.55 "JetBrains Mono", Consolas, "SF Mono", Menlo, monospace;
+  border: 1px solid var(--line);
+  font: 13.5px/1.6 "JetBrains Mono", Consolas, "SF Mono", Menlo, monospace;
+  margin: 12px 0 16px;
 }
-pre.codehilite { margin: 12px 0 16px; }
 code { font-family: "JetBrains Mono", Consolas, "SF Mono", Menlo, monospace; font-size: .9em; }
 p code, li code, td code {
   background: #eef1f4; border: 1px solid #e2e6ea; border-radius: 5px; padding: 1px 6px; color: #c7254e;
 }
-pre code { background: transparent; border: none; padding: 0; color: var(--code-ink); font-size: 13.5px; }
-.code-tag { font-size: .78rem; color: #8b949e; margin: 14px 0 -10px; font-family: Consolas, monospace; }
+pre > code { background: transparent; border: none; padding: 0; color: inherit; font-size: 13.5px; }
+.code-tag { font-size: .78rem; color: #57606a; margin: 14px 0 -10px; font-family: Consolas, monospace; }
 
 /* ===== diagrams (pure CSS boxes, static) ===== */
 .fig {

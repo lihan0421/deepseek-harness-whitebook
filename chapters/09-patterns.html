@@ -59,7 +59,7 @@
 <p>推开到每个域（shell、subprocess、sandbox、storage、web、subagent、workflow…）都是同一结构。<strong>识别一个域 = 找到 <code>ctx.xxx</code> 注入点 + 它的 <code>*-local</code> 实现 + 它的 <code>tool-*</code> 消费方。</strong></p>
 <h3 id="append-only">模式二：日志即事实 —— append-only 事件源 + 派生一切</h3>
 <p>会话日志是唯一事实来源（第 3 章）。派生链：</p>
-<div class="codehilite"><pre><span></span><code>事件日志（turn/*, step/*, user/assistant/tool/*, request/*）
+<div class="codehilite" style="background: #ffffff"><pre style="line-height: 125%;"><span></span><code>事件日志（turn/*, step/*, user/assistant/tool/*, request/*）
   ├─ surface 折叠 → 模型可见消息历史
   ├─ token-meter 折返 → token 用量与上下文压力
   ├─ session-stats 折返 → 计数与墙钟时间
