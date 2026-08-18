@@ -2,7 +2,7 @@
 
 ## 7.1 native/landlock-run —— self-restrict-then-exec 的 Landlock 启动器
 
-`native/landlock-run` 是独立的原生 workspace（`@deepseek-ai/node-addon-landlock-run-workspace`），Linux 构建产物是 N-API 原生插件（`packages/entry/src/main.c`，仅 298 行），通过 `node-addon-napi-rs` 的加载器以 `linux-x64` / `linux-arm64` 预编译形式分发。它的机制一句话可以概括：**先自我限制，再 exec 被包装的命令**——ruleset 在 `execve` 之后被继承，所以被包装的命令及其全部子进程都处于 Landlock 约束之下，而调用方进程自身不受影响。CLI 契约刻意镜像了 `bwrap` runner 的 argv 形状（`landlock-run [--ro <path>]... [--rw <path>]... -- <argv>...` 与 `landlock-run --probe`），使 executor 可以无缝把 sandbox 实现从 bubblewrap 换成内核原生 Landlock。
+`native/landlock-run` 是独立的原生 workspace（`@deepseek-ai/node-addon-landlock-run-workspace`），Linux 构建产物是**独立可执行的 launcher**（`native/landlock-run/packages/entry/src/main.c`，仅 298 行，`main()` + `execvp`，非可加载的原生插件）；`packages/entry` 的 JS seam（`src/index.ts`）按平台 `require.resolve` 解析 `@deepseek-ai/node-addon-landlock-run-<platform>-<arch>` 预编译包（linux-x64 / linux-arm64，static musl），再以子进程（`spawnSync`）执行二进制并解析其 probe 输出——launcher 与 JS seam 的 CLI 契约随包族一起版本化。它的机制一句话可以概括：**先自我限制，再 exec 被包装的命令**——ruleset 在 `execve` 之后被继承，所以被包装的命令及其全部子进程都处于 Landlock 约束之下，而调用方进程自身不受影响。CLI 契约刻意镜像了 `bwrap` runner 的 argv 形状（`landlock-run [--ro <path>]... [--rw <path>]... -- <argv>...` 与 `landlock-run --probe`），使 executor 可以无缝把 sandbox 实现从 bubblewrap 换成内核原生 Landlock。
 
 C11 无库审计面是最值得注意的设计：Landlock 没有 libc 包装器，所以三个 syscall 号直接硬编码（`__NR_landlock_create_ruleset 444` / `add_rule 445` / `restrict_self 446`，post-2011 统一 syscall 表在所有架构上一致），路径解析、argv 解析、错误报告全部手写，依赖面为零：
 
@@ -110,4 +110,4 @@ const PKG_SPEC = '@yao-pkg/pkg@6.21.0'                // 钉死版本，可复�
 const PYTHON_RUNTIME_DIR = 'python/sdk-runtime/src/deepseek_harness_runtime/runtime'
 ```
 
-关键点是 **whole-tree assets**：Cordis 的运行时裸包导入（`require('cordis')` 等）是 pkg 静态分析看不见的，所以先把 `node_modules` 闭包按清单整体搬进 staged 目录（symlink-free）再交给 pkg；`python/sdk-runtime/hatch_build.py`（hatchling build hook）与 `platforms.json` 协作，在隔离的 wheel 构建里校验 `tag → executable` 平台清单（win32_amd64 / darwin_arm64 / linux-x64 等）后随 wheel 分发，`HarnessClient._default_launch_args()` 按平台挑选对应可执行文件。构建/发布由 `python-release.yml` 与 `landlock-run-release.yml` 两条 CI 流水线把关（后者矩阵发布 linux-x64/arm64 预编译）。
+关键点是 **whole-tree assets**：Cordis 的运行时裸包导入（`require('cordis')` 等）是 pkg 静态分析看不见的，所以先把 `node_modules` 闭包按清单整体搬进 staged 目录（symlink-free）再交给 pkg；`python/sdk-runtime/hatch_build.py`（hatchling build hook）与 `platforms.json` 协作，在隔离的 wheel 构建里校验 `tag → executable` 平台清单（linux-x64 / linux-arm64 / macos-arm64，**不含 Windows**）后随 wheel 分发，`HarnessClient._default_launch_args()` 按平台挑选对应可执行文件。构建/发布由 `python-release.yml` 与 `landlock-run-release.yml` 两条 CI 流水线把关（后者矩阵发布 linux-x64/arm64 预编译）。

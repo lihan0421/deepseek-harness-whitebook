@@ -339,11 +339,11 @@ assistant 消息是**多 content-block 结构**（text / tool-call / …），�
 
 ### 2.4.3 web-app —— 浏览器外表
 
-代码路径：`packages/bundle/web-app/src/index.ts`（185 行）+ `startup.ts`（82 行）。web patch 层在 base 之上叠加：frontend-static（SPA dist 服务）、webserver 路由注册、静态回落；同时**禁用 base 中不适合 web 的共享模块级 `hmr` 行**（浏览器侧重载生命周期未测），改为配置级 watch-only HMR（见 2.2.4 的兜底逻辑）。`startup.ts` 提供进程入口：`mountRootInclude` 管线 → `boot` → 把前端 dist 交给 webserver 服务。
+代码路径：`packages/bundle/web-app/src/index.ts`（185 行）+ `startup.ts`（82 行）。web patch 层在 base 之上叠加：frontend-static（SPA dist 服务）、webserver 路由注册、静态回落；同时**禁用 base 中不适合 web 的共享模块级 `hmr` 行**（浏览器侧重载生命周期未测），改为配置级 watch-only HMR（见 2.2.4 的兜底逻辑）。要注意 `startup.ts` 的角色：它不是启动管线，而是 **web CLI flag 提供者**——用 commander 解析 `dsh --profile web` 的 `--host` / `--port` / `--trusted-host` flag 族并 `ctx.provide(WEB_STARTUP_SERVICE)`（插件名 'web-startup'），flag 行经该服务读取；真正的启动链路（frontend-static → webserver 注册 → 静态回落）由 web-app 的 `cordis.patch.yml` 行声明。
 
 ## 2.5 boot/cmdline：不可变命令行交接
 
-代码路径：`packages/boot/cmdline/src/index.ts`。四个导出：
+代码路径：`packages/boot/cmdline/src/index.ts`。五个导出：
 
 ```ts
 export interface CmdlineArgs { … }        // 不可变参数快照

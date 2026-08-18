@@ -28,20 +28,21 @@
 <li>以 <strong>"抽象 seam + 具体实现 + 策略/工具"</strong> 三层模式把每一项能力（文件系统、shell、沙箱、子代理、搜索…）做成可替换、可插拔、可被模型工具调用的服务；</li>
 <li>同一套 runtime 同时支撑 <strong>CLI、Headless 一次性任务、Web GUI、跨进程 SDK（stdio JSON-RPC）、ACP（Agent Client Protocol）自动化服务器</strong> 等多种外表（surface）。</li>
 </ul>
-<p>引用官方 README 的原话：它把"运行一个 agent 需要的一切"（会话、记忆、工具、安全、持久化、遥测）拆成可以任意拼装的乐高块。</p>
+<p>引用官方 README 的原话：它采用 "<strong>everything is a plugin</strong>" 的架构并由 Cordis 驱动（"powered by Cordis"）——会话、记忆、工具、安全、持久化、遥测都拆成可插拔模块伸进同一棵插件树；"像搭积木一样组合能力模块"的直观比喻则出自官方教程 <code>docs/tutorial/01-项目介绍.md</code>。</p>
 <div class="fig"><p class="fig-title">全仓分层架构：外表 → 启动 → 运行时核心 → 能力层 → 实现/协议</p><div class="drow"><span class="dbox dbox-d"><span class="db-title">apps/cli & web</span><span class="db-sub">dsh 命令 · Web 装配</span></span><span class="dbox dbox-d"><span class="db-title">examples/*</span><span class="db-sub">acp / headless / jsonrpc demo</span></span></div><div class="dedge"><span class="el" style="border-top-color:var(--accent)"></span><span class="elab">外层装配</span></div><div class="drow"><span class="dbox dbox-d"><span class="db-title">boot/app-boot · boot/cmdline</span><span class="db-sub">启动胶水 · fail-loud · HMR</span></span></div><div class="dedge"><span class="el" style="border-top-color:var(--accent)"></span><span class="elab">profile/bundle/patch 补丁栈</span></div><div class="drow"><span class="dbox dbox-a"><span class="db-title">packages/core</span><span class="db-sub">scope · session · system-prompt · tools · agent · agent-loop</span></span></div><div class="dedge"><span class="el" style="border-top-color:var(--accent)"></span><span class="elab">能力 seam 注入 ctx.*</span></div><div class="drow"><span class="dbox dbox-b"><span class="db-title">能力 seam</span><span class="db-sub">llm · fs · shell · subprocess · sandbox · spill · storage · web · subagent · workflow · …</span></span></div><div class="dedge"><span class="el" style="border-top-color:var(--accent)"></span><span class="elab">实现包 / 策略包 / 工具包</span></div><div class="drow"><span class="dbox dbox-e"><span class="db-title">*-local · *-sqlite · *-e2b</span><span class="db-sub">本地 / 持久化 / 远端沙箱实现</span></span><span class="dbox dbox-c"><span class="db-title">*-policy · guard · hooks</span><span class="db-sub">策略与守卫</span></span></div><div class="drow"><span class="dbox dbox-e"><span class="db-title">sdk / acp / api / typert</span><span class="db-sub">跨进程协议面</span></span><span class="dbox dbox-e"><span class="db-title">client/*, host/*</span><span class="db-sub">Web 宿主与 React UI</span></span></div></div>
 
 <h2 id="12">1.2 规模与结构</h2>
 <div class="codehilite" style="background: #ffffff"><pre style="line-height: 125%;"><span></span><code>apps/           2 个应用装配：cli（dsh 命令）、web（浏览器端）
-packages/       44 个分类，约 200 个包（packages/*/* 两级结构）
+packages/       49 个分类目录、219 个正式包（packages/*/* 两级结构；另有 7 个测试夹具清单）
 native/         landlock-run：Linux Landlock 沙箱启动器（C11，静态链接）
 python/         sdk（Python 客户端）+ sdk-runtime（打包运行时）
 docs/           架构与子系统文档（含 cookbook、cordis-api）
 examples/       可运行 demo（acp-agent / headless-agent / jsonrpc-agent…）
 scripts/        工程脚本（构建、校验、测试支撑）
 website/        文档站（VitePress）
-vendor/         vendored 框架包（cosmokit、schemastery）
-patches/        pnpm 补丁（node-pty@1.2.0-beta.15 等）
+assets/         仓库素材（社区二维码等三张图）
+vendor/         vendored 框架源码：@deepseek-ai/cordis + cosmokit + schemastery + 6 个 cordis 插件（loader/group/timer/include/hmr/logger-console）
+patches/        pnpm 补丁（node-pty@1.2.0-beta.15）
 </code></pre></div>
 
 <p>代码量分布（src 源文件，以 <code>wc -l</code> 实测）：</p>
@@ -55,14 +56,19 @@ patches/        pnpm 补丁（node-pty@1.2.0-beta.15 等）
 </thead>
 <tbody>
 <tr>
-<td>packages/core/*</td>
-<td>~13.6K</td>
-<td>小而专：8 个包，每个 2~10 个源文件</td>
+<td>packages/core/*（8 包）</td>
+<td>~13.5K</td>
+<td>小而专：每包 2~10 个源文件，src/ 内 .ts 口径</td>
 </tr>
 <tr>
-<td>packages/client/*</td>
-<td>~5.5K + ui-*</td>
-<td>ui-conversation 92 个源文件、ui-primitives 68 个</td>
+<td>packages/client/（非 ui-*，8 包）</td>
+<td>~17.8K</td>
+<td>connection / runtime / web 壳等</td>
+</tr>
+<tr>
+<td>packages/client/ui-*（31 包）</td>
+<td>~54.3K</td>
+<td>ui-conversation 92 个源文件、ui-primitives 68 个（src 目录全部文件口径，含 .tsx/.css）</td>
 </tr>
 <tr>
 <td>packages/host/apiproxy</td>
@@ -70,12 +76,13 @@ patches/        pnpm 补丁（node-pty@1.2.0-beta.15 等）
 <td>宿主侧最大的聚合插件之一</td>
 </tr>
 <tr>
-<td>其余约 190 个包</td>
-<td>各 2~12 个</td>
-<td><strong>"小而专"是普遍形态</strong></td>
+<td>其余 205 个包</td>
+<td>各 2~12 个源文件</td>
+<td>14 个大包例外（ui-conversation、ui-primitives、client/runtime、host/apiproxy、ui-trajectory 等）</td>
 </tr>
 </tbody>
 </table>
+<p>行数口径：packages/ 下 <code>src/</code> 目录内 <code>.ts/.tsx</code>（不含 tests 与 spec），以 <code>wc -l</code> 实测。</p>
 <h2 id="13">1.3 技术栈</h2>
 <table>
 <thead>
@@ -87,11 +94,11 @@ patches/        pnpm 补丁（node-pty@1.2.0-beta.15 等）
 <tbody>
 <tr>
 <td>插件框架</td>
-<td><code>@schemastery/cordis</code>（vendored，fork 增强）</td>
+<td><code>@deepseek-ai/cordis</code>（vendored 于 vendor/cordis，fork 增强，219 个包以 workspace:^ 依赖）</td>
 </tr>
 <tr>
 <td>配置 schema</td>
-<td><code>@schemastery/schemastery</code>（z 对象 schema，profile/patch 均由其校验）</td>
+<td><code>@deepseek-ai/schemastery</code>（vendored 于 vendor/schemastery，z 对象 schema，profile/patch 均由其校验）</td>
 </tr>
 <tr>
 <td>工具链</td>
@@ -99,11 +106,11 @@ patches/        pnpm 补丁（node-pty@1.2.0-beta.15 等）
 </tr>
 <tr>
 <td>Lint/校验</td>
-<td>oxlint、knip（依赖去重）、lefthook（git hooks）、jscpd</td>
+<td>oxlint、knip（未使用代码/依赖检测）、lefthook（git hooks）、jscpd</td>
 </tr>
 <tr>
 <td>包命名</td>
-<td>全部 <code>@deepseek-ai/dsh-*</code>（workspace:* 内部依赖）</td>
+<td>packages/ 下全部 <code>@deepseek-ai/dsh-*</code>（workspace:<em> 内部依赖；vendored 框架与 apps/website 属 <code>@deepseek-ai/*</code> 非 dsh-</em>）</td>
 </tr>
 <tr>
 <td>原生</td>
@@ -124,7 +131,7 @@ patches/        pnpm 补丁（node-pty@1.2.0-beta.15 等）
 <p><strong>解析</strong>：框架层（Cordis 的底层基座 cosmokit 与 schema 库 schemastery）被<strong>锁死在仓库内 vendored 源码</strong>上——不随上游漂移，全体插件共享同一份框架实现。这是 monorepo 稳定性的第一道锁。</p>
 <h2 id="14">1.4 五个必须理解的核心机制</h2>
 <h3 id="profile-bundle-patch">机制一：Profile / Bundle / Patch 三层配置编排</h3>
-<p><code>dsh</code> 的每种运行形态由 <code>dsh.profile.bundles</code> 声明的 bundle 层 + 用户 <code>cordis.patch.yml</code> + <code>--patch</code> 覆盖层叠加而成，整个插件树从"空根配置"（<code>[]</code>）上打补丁长出来。详见第 2 章。</p>
+<p><code>dsh</code> 的每种运行形态由 <code>dsh.profile.bundles</code> 声明的 bundle 层（bundle 列表声明在各 profile 清单，默认 <code>DEFAULT_PROFILE_BUNDLES</code> 仅 <code>['@deepseek-ai/dsh-base']</code>）+ 用户 <code>cordis.patch.yml</code> + <code>--patch</code> 覆盖层叠加而成，整个插件树从"空根配置"（<code>[]</code>）上打补丁长出来。详见第 2 章。</p>
 <div class="fig"><p class="fig-title">Profile 补丁栈：越往下越先应用，越往上优先级越高</p><div class='dstack'><div class="drow"><span class="dbox dbox-c"><span class="db-title">--patch 覆盖层 + 遥测开关</span><span class="db-sub">命令行 overlay，最高优先级</span></span></div><div class="dedge"><span class="el" style="border-top-color:var(--accent)"></span><span class="elab">覆盖</span></div><div class="drow"><span class="dbox dbox-d"><span class="db-title">$DSH_HOME/cordis.patch.yml</span><span class="db-sub">机器级用户层（所有 profile 生效）</span></span></div><div class="dedge"><span class="el" style="border-top-color:var(--accent)"></span><span class="elab">覆盖</span></div><div class="drow"><span class="dbox dbox-d"><span class="db-title">profile/cordis.patch.yml</span><span class="db-sub">profile 级用户层</span></span></div><div class="dedge"><span class="el" style="border-top-color:var(--accent)"></span><span class="elab">覆盖</span></div><div class="drow"><span class="dbox dbox-b"><span class="db-title">dsh.profile.bundles 各层</span><span class="db-sub">base → web-app / headless 的补丁行</span></span></div><div class="dedge"><span class="el" style="border-top-color:var(--accent)"></span><span class="elab">打底</span></div><div class="drow"><span class="dbox dbox-a"><span class="db-title">cordis.yml 空根配置 []</span><span class="db-sub">每次启动重写，防止写回污染</span></span></div></div></div>
 
 <h3 id="scope">机制二：作用域（scope）</h3>
@@ -184,7 +191,7 @@ patches/        pnpm 补丁（node-pty@1.2.0-beta.15 等）
 <li><strong>Cordis</strong>：整个系统所基于的插件框架；profile 即一棵 Cordis 插件树。</li>
 </ul>
 <blockquote>
-<p>后续章节中的代码引用均标注文件路径（如 <code>packages/core/agent-loop/src/agent.ts:172</code>），可用编辑器或 <code>git grep</code> 直接跳转核对；所有摘录与当前仓库 commit <code>99f6f02fec</code> 逐字一致。</p>
+<p>后续章节中的代码引用均标注文件路径（如 <code>packages/core/agent-loop/src/agent.ts:172</code>），可用编辑器或 <code>git grep</code> 直接跳转核对；所有摘录与当前仓库 commit <code>99f6f02fec</code> 一致（个别长摘录有以省略号标注的省写）。</p>
 </blockquote>
 <hr>
 <div style="display:flex;justify-content:space-between;font-size:.9rem">

@@ -153,11 +153,11 @@ function validateSessionHeader(id: SessionId, input: unknown): SessionHeader {
 `surface.ts`（460 行）是"持久化日志 ≠ 模型视图"的核心：日志是完整事实（含全部 chunk、tool 输出），而模型看到的 message 历史由 `SessionSurface` 折叠（fold）逻辑从事件流计算。关键概念：
 
 - 事件上的 `surfaceOp: 'append' | 'replace'` 标注它对 surface 的作用；
-- `foldSurface` 重放：`user/message`、`assistant/message` 追加；`tool/result` 配对到对应 tool-call；**spill 替换**（超长 tool 结果被替换为引用，详见 4.x spill）；
+- `foldSurface` 重放：`user/message`、`assistant/message` 追加；`tool/result` 配对到对应 tool-call；**surface 替换规则**（超长 tool 结果改写为引用的 spill 机制见 4.x）；
 - `deriveEventMessage`：把事件变成派生后的消息形态；
 - `request-header.ts` 提供 `canonicalHeader`（规范化请求头：config + adapterDefaults + system + tools）与 `headerEquals`——`request/header` 事件记录每次请求的冻结配置，agent-loop 用它做 max-tokens 粘性与"header 变更时追加新 header"。
 
-`chunk-rows.ts` 是持久化侧的压缩：assistant 流式 chunk 在落盘时**打包成游程编码**（`packChunkRuns` 输出 ChunkRow，`decodeStorageRecord` 解回）——日志不存逐 chunk 原始行，省体积。
+`chunk-rows.ts` 是持久化侧的压缩：assistant 流式 chunk 在落盘时**打包成游程编码**（`packChunkRuns` 输出 `StorageRecord[]`——`ChunkRow` 是其中一种，`decodeStorageRecord` 解回）——日志不存逐 chunk 原始行，省体积。
 
 ## 3.3 core/system-prompt —— 系统提示词装配注册表
 
@@ -190,7 +190,7 @@ export interface PromptContext {
 - `complete: true` 的 section 语义最强：它就是替代整个系统提示词（部署方完全定制 prompt 的逃生门）。装配仍先跑协作 waterfall（解析 tools、contexts、variables），随后**恢复该区段为唯一提示词**；多于一个 effective complete 装配失败——部署冲突必须显式暴露；
 - `PromptContext` 是**动态模型上下文**：materialize 成 user-role 快照（durable），agent-loop 在 preStep 里注入下一个 step（见 3.6.3 的 runtimeContext.project）。
 
-装配入口 `systemPrompt.assemble(context)` 先并起所有 provider，产出可变的 `PromptAssembly`（sections + tools + variables），然后走 `system-prompt/assemble` **waterfall** 事件：监听者可以改写装配体，返回值权威。最终 `renderPrompt(assembly)` 执行 `{{variable}}` 插值得到 system 字符串。agent-loop 里每 step 调一次：
+装配入口 `systemPrompt.assemble(context)` 先逐一求值所有 provider，产出可变的 `PromptAssembly`（sections + tools + variables），然后走 `system-prompt/assemble` **waterfall** 事件：监听者可以改写装配体，返回值权威。最终 `renderPrompt(assembly)` 执行 `{{variable}}` 插值得到 system 字符串。agent-loop 里每 step 调一次：
 
 ```ts
 const assembly = await this.loopCtx.systemPrompt.assemble(assembleContextFor(this, signal))
@@ -246,6 +246,7 @@ restrict(filter: ToolRestriction): () => void {
   if (unknown.length > 0) {
     throw new Error(`tools.restrict() names unknown global tool${unknown.length > 1 ? 's' : ''} ${unknown.map(n => `"${n}"`).join(', ')}; known global tools: ${[...known].sort().join(', ') || '(none)'}`)
   }
+  // ...（compiled 的构造与 run_code 无条件保留检查省略）
   return this.layers.effect(this.ctx, layer => layer.restrictions.append(compiled), { label: 'tools.restrict()' })
 }
 ```
@@ -264,7 +265,7 @@ restrict(filter: ToolRestriction): () => void {
  * HMR cleanup.
  */
 guard(guard: ToolGuard): () => void {
-  return this.layers.effect(this.ctx, layer => layer.guards.append(guard), { label: 'tools.guard()' })
+  return this.layers.effect(this.ctx, layer => layer.guards.append(guard), { label: 'tools.guard()', notify: false })
 }
 ```
 
@@ -302,7 +303,7 @@ export interface Agent {
   /** The agent-owned projection of durable pending work. */
   readonly inbox: Inbox
   /** The current lifecycle state, mirrored on every `agent/status` transition. */
-  readonly status: AgentStatus          // 'idle' | 'running'
+  readonly status: AgentStatus          // 注释为本书自注：'idle' | 'running'
   /** Agent-scoped context; its contributions are agent-local, unwind on disposal, and reject registration afterward. */
   readonly ctx: Context
 
@@ -839,8 +840,8 @@ function parseArguments(raw: string): unknown {
 
 两个小包职责清晰：
 
-- `agent-default-model`（107 行）：`installModelSelection(ctx, ref)` 把 `{current, assembled}` 的默认模型选择引用装进 agent 上下文；`currentSelection()` 供各 entry point（headless/CLI/web）在创建 agent 前读取当前默认 provider/model。
-- `agent-tool-presentation`（72 行）：`PresentationSelector`——决定"一个 agent 的工具按什么形态呈现"（Code Mode 原生 / 原生 / 两者兼备），消费 `tools` 的 mode 配置与 `codeRuntime.language`，是 3.4.4 Code Mode 的装配决策者。
+- `agent-default-model`（107 行）：提供默认模型设置服务 `AgentDefaultModelConfig`（extends Service，挂在 `ctx.agentDefaultModel`），`currentSelection()` 供各 entry point（headless/CLI/web）在创建 agent 前读取当前默认 provider/model；把 `{current, assembled}` 默认模型选择引用装进 agent 上下文的 `installModelSelection(ctx, ref)` 则定义于 `core/agent`（`model-selection.ts:39`）。
+- `agent-tool-presentation`（72 行）：声明每个 agent 的工具呈现形态——`Config.mode = native / code / both` 决定"一个 agent 的工具按什么形态呈现"（Code Mode 原生 / 原生 / 两者兼备），消费 `tools` 的 mode 配置与 `codeRuntime.language`，是 3.4.4 Code Mode 的装配决策者。
 
 ## 3.8 core 串起来：一次完整 turn 的代码级时间线
 

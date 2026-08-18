@@ -40,7 +40,7 @@ export abstract class LlmAdapter {
   listModels(_provider: string): Promise<readonly LlmModelInfo[]> {
     return Promise.resolve([])
   }
-  // ... resolveModelInfo 省略
+  // ... resolveModel 省略
   abstract stream(options: GenerateOptions): AsyncIterable<StreamChunk>
 }
 ```
@@ -135,7 +135,7 @@ private assembled(): { blocks: ContentBlock[]; replay: ReplayEnvelope | undefine
 
 `finish` 的规范化很关键：`get finish(): FinishReason { return this._finish ?? { kind: 'stop' } }`——流自然结束时（没有 finish 块）按正常停止处理，这是对「哑协议」的最后容错。
 
-错误分类学上，`error.ts` 是「稳定可路由的 code + 正则短语识别」双轨：`HarnessError` 携带 `code`（如 `NO_ADAPTER`、`INVALID_CREDENTIAL`），路由只认 code；同时 `isContextWindowExceededError` 用三组正则（结构化溢出、请求太大、超模型上下文措辞）对 OpenAI 兼容提供商的自由文本做归类，适配器把 provider 的 code/type/message 拼成一个字符串喂进来，分类器承诺「抛投与带内投递两种风格共享一个分类器」。
+错误分类学上，`error.ts` 是「稳定可路由的 code + 正则短语识别」双轨：`HarnessError` 携带 `code`（如 `NO_ADAPTER`、`INVALID_CREDENTIAL`），路由只认 code；同时 `isContextWindowExceededError` 用五组正则（三个命名常量 `STRUCTURED_CONTEXT_OVERFLOW` / `TOO_LARGE_FOR_CONTEXT` / `EXCEEDS_MODEL_CONTEXT` + 两条内联措辞正则：max-context 措辞、too-long-for-model 措辞，覆盖结构化溢出、请求太大、超模型上下文三类语义）对 OpenAI 兼容提供商的自由文本做归类，适配器把 provider 的 code/type/message 拼成一个字符串喂进来，分类器承诺「抛投与带内投递两种风格共享一个分类器」。
 
 ### 包 `packages/llm/llm-deepseek`
 
@@ -961,7 +961,7 @@ const enqueue: SessionTelemetrySink['emit'] = (record) => {
 
 ### 包 `packages/session-query/session-query`
 
-查询缝是「backend 无关的混凝土」：`session-query` 实现完整的请求规范化、过滤物化（`materializeSessionResultFilters`/`materializeMetadataFilters`）、游标（`materializeCursor`）、文档提取与结果溯源——却完全不碰介质。它把「查询语言」与「执行引擎」切开：SQLite 后端只需要接住规范化后的请求形状。FTS5 短语引用的纪律在这里成形：调用者文本被**整体加引号**为一个 FTS5 短语（`quoteFtsPhrase`）——查询语法永远是惰性数据，不可能被用户输入注进去；`FTS_HIGHLIGHT_START/END`（`\uFDD0`/`\uFDD1`，私有区字符）是 `highlight()` 插入的无碰撞标记，`stripFtsHighlightMarkers` 在文本进入 FTS5 或 MATCH 之前先移除历史标记，防止标记嵌套/伪造。
+查询缝是「backend 无关的混凝土」：`session-query` 实现完整的请求规范化、过滤物化（`materializeSessionResultFilters`/`materializeMetadataFilters`）、游标（`materializeCursor`）、文档提取与结果溯源——却完全不碰介质。它把「查询语言」与「执行引擎」切开：SQLite 后端只需要接住规范化后的请求形状。FTS5 短语引用的纪律在这里成形：调用者文本被**整体加引号**为一个 FTS5 短语（`quoteFtsData`，实现于 4.8.2 的 sqlite 后端 `session-query-sqlite/src/query.ts:223`）——查询语法永远是惰性数据，不可能被用户输入注进去；`FTS_HIGHLIGHT_START/END`（`\uFDD0`/`\uFDD1`，私有区字符）是 `highlight()` 插入的无碰撞标记，`sanitizeFtsText` 在文本进入 FTS5 或 MATCH 之前先把 `\0` 与历史标记替换为 U+FFFD 清除，防止标记嵌套/伪造。
 
 ### 包 `packages/session-query/session-query-sqlite`
 
@@ -1114,7 +1114,7 @@ owner 侧还有 `ownerCleanups`（带 scope 清理的 owner 代理 → 精确 di
 
 ### 包 `packages/feedback/message-feedback` 与 `packages/feedback/command-feedback`
 
-message-feedback 是「会话日志里可追溯的反馈行」：`MessageFeedbackService`（TypertRemoteService）把反馈存成 durable row，`identityOf(header)`/`sameIdentity` 双重身份校验防止「会话 id 只是槽位」——行必须与持有它的 header 身份一致才可读/可改，`nextVersion()` 让每次更新版本单调递增。`snapshotList` 的「版本化快照」保证列表读不撕裂。command-feedback 提供 `/feedback <text>` 命令：`recordFeedback(session, text)` 把文本追加为会话的 feedback/record 事件，并且命令先问遥测分享状态（`sharingSentence(sharing)`）——反馈会**先披露**这个部署的遥测模式（full/feedback-only/disabled）再收内容，把「同意的透明度」做成产品功能。`EXIT_PLAN_MODE` 之类稳定常量也由这族包导出给工具引用。
+message-feedback 是「会话日志里可追溯的反馈行」：`MessageFeedbackService`（TypertRemoteService）把反馈存成 durable row，`identityOf(header)`/`sameIdentity` 双重身份校验防止「会话 id 只是槽位」——行必须与持有它的 header 身份一致才可读/可改，`nextVersion()` 让每次更新版本单调递增。`snapshotList` 的「版本化快照」保证列表读不撕裂。command-feedback 提供 `/feedback <text>` 命令：`recordFeedback(session, text)` 把文本追加为会话的 feedback/record 事件，并且命令先问遥测分享状态（`sharingSentence(sharing)`）——反馈会**先披露**这个部署的遥测模式（full/feedback-only/disabled）再收内容，把「同意的透明度」做成产品功能。（`EXIT_PLAN_MODE = 'exit_plan_mode'` 这类稳定常量由 plan-mode 族导出（`plan-mode/src/index.ts:67`）供工具引用，feedback 族不定义它。）
 
 ### 包 `packages/plan/plan-mode`
 

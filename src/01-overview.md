@@ -9,7 +9,7 @@ DeepSeek Harness 不是"又一个聊天应用"，而是一个**可组合的 Agen
 - 以 **"抽象 seam + 具体实现 + 策略/工具"** 三层模式把每一项能力（文件系统、shell、沙箱、子代理、搜索…）做成可替换、可插拔、可被模型工具调用的服务；
 - 同一套 runtime 同时支撑 **CLI、Headless 一次性任务、Web GUI、跨进程 SDK（stdio JSON-RPC）、ACP（Agent Client Protocol）自动化服务器** 等多种外表（surface）。
 
-引用官方 README 的原话：它把"运行一个 agent 需要的一切"（会话、记忆、工具、安全、持久化、遥测）拆成可以任意拼装的乐高块。
+引用官方 README 的原话：它采用 "**everything is a plugin**" 的架构并由 Cordis 驱动（"powered by Cordis"）——会话、记忆、工具、安全、持久化、遥测都拆成可插拔模块伸进同一棵插件树；"像搭积木一样组合能力模块"的直观比喻则出自官方教程 `docs/tutorial/01-项目介绍.md`。
 
 <!--FIG repo-architecture-->
 
@@ -17,35 +17,39 @@ DeepSeek Harness 不是"又一个聊天应用"，而是一个**可组合的 Agen
 
 ```
 apps/           2 个应用装配：cli（dsh 命令）、web（浏览器端）
-packages/       44 个分类，约 200 个包（packages/*/* 两级结构）
+packages/       49 个分类目录、219 个正式包（packages/*/* 两级结构；另有 7 个测试夹具清单）
 native/         landlock-run：Linux Landlock 沙箱启动器（C11，静态链接）
 python/         sdk（Python 客户端）+ sdk-runtime（打包运行时）
 docs/           架构与子系统文档（含 cookbook、cordis-api）
 examples/       可运行 demo（acp-agent / headless-agent / jsonrpc-agent…）
 scripts/        工程脚本（构建、校验、测试支撑）
 website/        文档站（VitePress）
-vendor/         vendored 框架包（cosmokit、schemastery）
-patches/        pnpm 补丁（node-pty@1.2.0-beta.15 等）
+assets/         仓库素材（社区二维码等三张图）
+vendor/         vendored 框架源码：@deepseek-ai/cordis + cosmokit + schemastery + 6 个 cordis 插件（loader/group/timer/include/hmr/logger-console）
+patches/        pnpm 补丁（node-pty@1.2.0-beta.15）
 ```
 
 代码量分布（src 源文件，以 `wc -l` 实测）：
 
 | 域 | 行数 | 形态 |
 | --- | --- | --- |
-| packages/core/* | ~13.6K | 小而专：8 个包，每个 2~10 个源文件 |
-| packages/client/* | ~5.5K + ui-* | ui-conversation 92 个源文件、ui-primitives 68 个 |
+| packages/core/*（8 包） | ~13.5K | 小而专：每包 2~10 个源文件，src/ 内 .ts 口径 |
+| packages/client/（非 ui-*，8 包） | ~17.8K | connection / runtime / web 壳等 |
+| packages/client/ui-*（31 包） | ~54.3K | ui-conversation 92 个源文件、ui-primitives 68 个（src 目录全部文件口径，含 .tsx/.css） |
 | packages/host/apiproxy | 42 个源文件 | 宿主侧最大的聚合插件之一 |
-| 其余约 190 个包 | 各 2~12 个 | **"小而专"是普遍形态** |
+| 其余 205 个包 | 各 2~12 个源文件 | 14 个大包例外（ui-conversation、ui-primitives、client/runtime、host/apiproxy、ui-trajectory 等） |
+
+行数口径：packages/ 下 `src/` 目录内 `.ts/.tsx`（不含 tests 与 spec），以 `wc -l` 实测。
 
 ## 1.3 技术栈
 
 | 层 | 选型 |
 | --- | --- |
-| 插件框架 | `@schemastery/cordis`（vendored，fork 增强） |
-| 配置 schema | `@schemastery/schemastery`（z 对象 schema，profile/patch 均由其校验） |
+| 插件框架 | `@deepseek-ai/cordis`（vendored 于 vendor/cordis，fork 增强，219 个包以 workspace:^ 依赖） |
+| 配置 schema | `@deepseek-ai/schemastery`（vendored 于 vendor/schemastery，z 对象 schema，profile/patch 均由其校验） |
 | 工具链 | TypeScript + pnpm workspace + tsdown 构建 + vitest 测试 |
-| Lint/校验 | oxlint、knip（依赖去重）、lefthook（git hooks）、jscpd |
-| 包命名 | 全部 `@deepseek-ai/dsh-*`（workspace:* 内部依赖） |
+| Lint/校验 | oxlint、knip（未使用代码/依赖检测）、lefthook（git hooks）、jscpd |
+| 包命名 | packages/ 下全部 `@deepseek-ai/dsh-*`（workspace:* 内部依赖；vendored 框架与 apps/website 属 `@deepseek-ai/*` 非 dsh-*） |
 | 原生 | C11（landlock-run，musl 静态链接）、node-pty、@vscode/ripgrep |
 | 数据后端 | JSONL（默认）、SQLite（搜索/持久化/键值）、OTel（遥测） |
 
@@ -63,7 +67,7 @@ overrides:
 
 ### 机制一：Profile / Bundle / Patch 三层配置编排
 
-`dsh` 的每种运行形态由 `dsh.profile.bundles` 声明的 bundle 层 + 用户 `cordis.patch.yml` + `--patch` 覆盖层叠加而成，整个插件树从"空根配置"（`[]`）上打补丁长出来。详见第 2 章。
+`dsh` 的每种运行形态由 `dsh.profile.bundles` 声明的 bundle 层（bundle 列表声明在各 profile 清单，默认 `DEFAULT_PROFILE_BUNDLES` 仅 `['@deepseek-ai/dsh-base']`）+ 用户 `cordis.patch.yml` + `--patch` 覆盖层叠加而成，整个插件树从"空根配置"（`[]`）上打补丁长出来。详见第 2 章。
 
 <!--FIG patch-stack-->
 
@@ -105,4 +109,4 @@ overrides:
 - **scope（作用域）**：见机制二。
 - **Cordis**：整个系统所基于的插件框架；profile 即一棵 Cordis 插件树。
 
-> 后续章节中的代码引用均标注文件路径（如 `packages/core/agent-loop/src/agent.ts:172`），可用编辑器或 `git grep` 直接跳转核对；所有摘录与当前仓库 commit `99f6f02fec` 逐字一致。
+> 后续章节中的代码引用均标注文件路径（如 `packages/core/agent-loop/src/agent.ts:172`），可用编辑器或 `git grep` 直接跳转核对；所有摘录与当前仓库 commit `99f6f02fec` 一致（个别长摘录有以省略号标注的省写）。

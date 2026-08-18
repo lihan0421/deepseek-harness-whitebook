@@ -77,4 +77,4 @@ agent 生命周期的每个关键决策都是一个可踢的扩展点：**step �
 
 ## 9.3 归档对照
 
-本白皮书是 `DEEPSEEK_HARNESS_CODE_HANDBOOK.md`（单文件 Markdown 版）的结构化 HTML 深化版。两版均为 commit `99f6f02fec` 起生成；仓库根目录另有早期五份专题文档（PROJECT_MANUAL / STARTUP_SEQUENCE / SOURCE_READING / CORE_LIFECYCLE / CORE_CODE_LEVEL），内容已被本白皮书并入并超越。
+本白皮书是 `DEEPSEEK_HARNESS_CODE_HANDBOOK.md`（单文件 Markdown 版）的结构化 HTML 深化版。两版均为 commit `99f6f02fec` 起生成；仓库根目录另有早期五份专题文档（PROJECT_MANUAL / STARTUP_SEQUENCE / SOURCE_READING / CORE_AND_PLUGIN_LIFECYCLE / CORE_CODE_LEVEL，即 `DEEPSEEK_HARNESS_PROJECT_MANUAL.md` 等五个文件），内容已被本白皮书并入并超越。

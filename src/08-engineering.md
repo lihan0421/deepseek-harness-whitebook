@@ -2,7 +2,7 @@
 
 ## 8.1 scripts 族：可审计的自动化分类账
 
-根目录 `scripts/` 下有 149 个文件，绝大多数遵循 **beam 成对模式**：`scripts/xxx.ts` 实现 + `scripts/xxx.spec.ts` 回归测试（`archived-agent-notes`、`change-scope`、`clean`、`cordis-config-files`、`cordis-core-api`、`coverate-exempt`、`gen-client-catalog`、`package-invariants`、`paired-markdown-derivatives`、`run-gates`、`run-oxlint`、`translation-pairing` 等 30+ 对）。脚本不是一次性手工作业，而是被测试钉住的可维护代码。按职责可分为六族：
+根目录 `scripts/` 下有 149 个文件，绝大多数遵循**成对模式**：`scripts/xxx.ts` 实现 + `scripts/xxx.spec.ts` 回归测试（实测 46 个 `.spec.ts`；如 `archived-agent-notes`、`change-scope`、`clean`、`cordis-config-files`、`cordis-core-api`、`coverage-exempt`、`gen-client-catalog`、`package-invariants`、`paired-markdown-derivatives`、`run-gates`、`run-oxlint`、`translation-pairing` 等 30+ 对）。脚本不是一次性手工作业，而是被测试钉住的可维护代码。按职责可分为六族：
 
 | 族 | 代表脚本 | 说明 |
 |---|---|---|
@@ -30,23 +30,29 @@
 依赖侧是 **pnpm workspace + overrides vendored + allowBuilds 白名单**三重约束（`pnpm-workspace.yaml`）：
 
 ```yaml
-# pnpm-workspace.yaml
+# pnpm-workspace.yaml —— 节选（packages/overrides/allowBuilds 三段；另有 linkWorkspacePackages、
+# peerDependencyRules、minimumReleaseAgeExclude、patchedDependencies(node-pty patch) 等键未列出）
 packages:
-  - vendor/*            # vendored 框架源码（cosmokit、schemastery）也是 workspace 成员
+  - vendor/*            # vendored 框架源码（cordis、cosmokit、schemastery 等 9 个包）也是 workspace 成员
   - packages/*/*
   - native/landlock-run
+  - native/landlock-run/packages/*   # landlock-run 的 N-API 矩阵（entry + linux-x64/arm64 预编译）
   - apps/*
+  - website              # VitePress 文档站
+  - examples             # 只解析依赖、不参与构建的 demo（见 8.2 下文）
   - python/sdk-runtime  # 单 exe 部署根：纯依赖清单，闭包即产物
 overrides:
   '@deepseek-ai/cosmokit': 'link:vendor/cosmokit'     # 本地钉死 vendored 源码
   '@deepseek-ai/schemastery': 'link:vendor/schemastery'
-allowBuilds:  # pnpm 10 strictDepBuilds：未列出的 install 脚本 = 硬错误（默认拒绝）
+allowBuilds:  # pnpm 10+ strictDepBuilds：未列出的 install 脚本 = 硬错误（默认拒绝）
   esbuild: true
   lefthook: true
   node-pty: true
   koffi: true
+  node-addon-require-builtin: false
   '@google/genai': false    # 有脚本但都是 no-op，显式拒绝
   protobufjs: false
+  '@deepseek-ai/dsh-subprocess-local@file:packages/subprocess/subprocess-local': true  # Python runtime 部署要恢复 node-pty helper 可执行位
 ```
 
 `examples/` 以"只解析依赖、不参与构建"的方式加入 workspace（tsdown 的显式 glob 排除它们），使 demo 可以走真实包 `exports→lib` 解析而无需为 demo 构建。
@@ -68,7 +74,7 @@ allowBuilds:  # pnpm 10 strictDepBuilds：未列出的 install 脚本 = 硬错�
 
 ## 8.4 CI 双场：Linux 企业场 + Windows 原生场
 
-`.github/workflows/` 16 条流水线构成双场格局。**主场 Linux**：`ci.yml` 的 enterprise 作业（static / coverage / consumers）跑在带 failover 池的 runner 上（`vm-backup` 池接管即故障切换，无需改工作流），每个兼容性契约（Node 版本矩阵）一条独立 hosted 作业；**Windows 场**：`windows-native` 作业保有完整原生内核清单，配套 `check:windows-blocking / windows-complete / windows-observational` 三级门禁（`check:windows-wine` 用 wine 在 Linux 上预演 Windows 门禁），Node-pty 的 ConPTY、koffi 的 `MoveFileExW` 写穿发布这类平台行为只在真 Windows 上验证。门禁集中在 `pnpm run check:ci` 一个入口：
+`.github/workflows/` 15 条流水线构成双场格局。**主场 Linux**：`ci.yml` 的 enterprise 作业（static / coverage / consumers）跑在带 failover 池的 runner 上（`vm-backup` 池接管即故障切换，无需改工作流），每个兼容性契约（Node 版本矩阵）一条独立 hosted 作业；**Windows 场**：`windows-native` 作业保有完整原生内核清单，配套 `check:ci:windows-blocking / check:ci:windows-complete / check:ci:windows-observational` 三级门禁（`check:windows-wine` 用 wine 在 Linux 上预演 Windows 门禁），Node-pty 的 ConPTY、koffi 的 `MoveFileExW` 写穿发布这类平台行为只在真 Windows 上验证。门禁集中在 `pnpm run check:ci` 一个入口：
 
 ```jsonc
 // package.json —— 门禁 lane 即 CI 作业清单（run-gates.ts 驱动）
@@ -81,13 +87,13 @@ allowBuilds:  # pnpm 10 strictDepBuilds：未列出的 install 脚本 = 硬错�
 "check:ci:artifacts": "tsx scripts/run-gates.ts ci-artifacts"
 ```
 
-配套专用流水线：`e2e.yml` + `e2b-e2e.yml`（E2B 沙箱端到端）、`sandbox.yml`（Landlock/bash 沙箱矩阵）、`landlock-run.yml` + `landlock-run-release.yml`（原生插件矩阵+发布）、`python-release.yml`、`release.yml`、`release-vendor.yml`、`docs-pages.yml`、`expected-filenames.yml`（文件名清单）、`issue-lifecycle.yml` / `issue-policy.yml`（issue 治理）。
+配套专用流水线：`e2e.yml` + `e2b-e2e.yml`（E2B 沙箱端到端）、`sandbox.yml`（Landlock/bash 沙箱矩阵）、`landlock-run.yml` + `landlock-run-release.yml`（原生插件矩阵+发布）、`build-exe-for-python-sdk.yml`、`python-release.yml`、`release.yml`、`release-vendor.yml`、`pi-ai-provider-e2e.yml`（可选 LLM 后端 pi-ai 的端到端）、`docs-pages.yml`、`expected-filenames.yml`（文件名清单）、`issue-lifecycle.yml` / `issue-policy.yml`（issue 治理）。
 
 ## 8.5 规范化文件：AGENTS.md、tsconfig 分叉、docs i18n 三语
 
-**AGENTS.md** 分层存在：根、`packages/`、`scripts/`、`native/landlock-run/` 各有自己的 AGENTS.md，向 agent（和人类）声明该层的不变量——例如 scripts/AGENTS.md 规定 beam 成对模式，examples/AGENTS.md 声明"只解析依赖、非构建目标"。
+**AGENTS.md** 分层存在：根、`packages/`、`scripts/`、`native/landlock-run/` 各有自己的 AGENTS.md，向 agent（和人类）声明该层的不变量——例如 scripts/AGENTS.md（仅 3 行）声明 gate 脚本的调用纪律（pnpm shell-free、仓库相对 glob 规范化、平台适配留在各自 gate 内），examples/AGENTS.md 声明"只解析依赖、非构建目标"。
 
-**tsconfig 分叉**是双面架构的类型系统投影：`tsconfig.json` 聚合 `tsconfig.host.json` 与 `tsconfig.client.json` 两个检查单元，因为**两侧在同一个 key 下合并 cordis Context（sessions、loader）却提供不同服务，一个程序无法同时看到两边**；重叠叶包（session/llm/tools/apiproxy 等）构建一次、由每侧的引用共享（`tsconfig.base.client.json` 从客户端视角约束浏览器纯度）。`tsconfig.host.json` 的注释直接说明："Split from the host aggregate because both sides merge cordis Context under the same keys ... one program cannot see both."
+**tsconfig 分叉**是双面架构的类型系统投影：`tsconfig.json` 聚合 `tsconfig.host.json` 与 `tsconfig.client.json` 两个检查单元，因为**两侧在同一个 key 下合并 cordis Context（sessions、loader）却提供不同服务，一个程序无法同时看到两边**；重叠叶包（session/llm/tools/apiproxy 等）构建一次、由每侧的引用共享（`tsconfig.base.client.json` 从客户端视角约束浏览器纯度）。`tsconfig.host.json` 的注释原文：「Host aggregate (one of the two check units; see tsconfig.json) ... the two sides merge cordis Context under the same keys, one program cannot see both.」
 
 **docs i18n 三语机制**：每个文档三件套 `*.md`（英文）+ `*.zh.md`（中文）+ `*.i18n.yaml`（配对一致性记录）；`CONTRIBUTING.i18n.yaml` 存两侧 git blob hash，编辑任一侧后须带另一侧并 `pnpm run verify-translation-pairing --write` 重录：
 

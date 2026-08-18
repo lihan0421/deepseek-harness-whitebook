@@ -1,6 +1,6 @@
 # 6. 客户端、宿主、扩展与 SDK
 
-本章覆盖浏览器侧与宿主侧的完整纵深：`packages/client/*`（连接、HMR、模块系统、运行时、web 壳、全部 UI 插件）、`packages/extensions/*`（动态 Cordis 插件四件套）、`packages/host/*`（七个宿主服务）、`packages/acp`、`packages/sdk/*`（协议三件套）、`packages/typert/*`（generator 四件套）、`packages/examples/*` 与 `packages/test-support/*`。
+本章覆盖浏览器侧与宿主侧的完整纵深：`packages/client/*`（连接、HMR、模块系统、运行时、web 壳、全部 UI 插件）、`packages/extensions/*`（动态 Cordis 插件四件套）、`packages/host/*`（八个宿主服务）、`packages/acp`、`packages/sdk/*`（协议三件套）、`packages/typert/*`（四个包）、`packages/examples/*` 与 `packages/test-support/*`。
 
 ## 6.1 client/connection —— HTTP上行 + WS下行双流
 
@@ -33,7 +33,7 @@ try {
 
 `loop()` 是一个**代（generation）循环**：每一代自增 `generation`、新建 AbortController、泵流，任一流丢失或就绪握手失败即整代作废，进入带抖动的指数退避（`backoffBaseMs 500 → factor 2 → max 10_000`，实际延迟 cap/2..cap）。两个关键纪律：① **实例私有状态**——generation/attempt 永不进 store，UI 只消费去重的 `ConnectionState`；② **sink 异常隔离**——业务层抛错只 `console.error`，绝不拖垮泵循环。退避期间对任何事件的订阅照常工作，重连后由 runtime 通过另一个 `streamOpenTimeoutMs` 兜底 stragglers。
 
-宿主侧的对偶是 `websocket-downlink.ts` 的 `WebSocketDownlinks`：`noServer` 模式的 WebSocketServer 从 webserver 收 upgrade，把 `api.events.mux/host` 两个 async 迭代器逐帧写成下行帧。**downlink-only 纪律**写死在协议层——收到任何客户端 message 就 `socket.close(1008, 'downlink only')`，上行流量只允许走 HTTP；`rejectWebSocketUpgrade` 在协议协商前就拒绝不受信的 upgrade（裸 socket 直接回 403）。
+宿主侧的对偶是 `packages/client/connection/src/websocket-downlink.ts`（connection 包内的宿主半体）的 `WebSocketDownlinks`：`noServer` 模式的 WebSocketServer 从 webserver 收 upgrade，把 `api.events.mux/host` 两个 async 迭代器逐帧写成下行帧。**downlink-only 纪律**写死在协议层——收到任何客户端 message 就 `socket.close(1008, 'downlink only')`，上行流量只允许走 HTTP；`rejectWebSocketUpgrade` 在协议协商前就拒绝不受信的 upgrade（裸 socket 直接回 403）。
 
 **trust wall**（`api-request-trust.ts`）是浏览器对本机 HTTP API 的"困惑代理"防线：三重栅栏——① Host 栅栏防 DNS rebinding（Host 头是 rebinding 无法伪造的，且明文 HTTP 的浏览器读取不带 Origin/Fetch-Metadata，必须靠 Host）；② `sec-fetch-site: cross-site` 显式拒绝；③ Origin 若存在必须与权威完全一致（`null` opaque origin 拒绝）。`assertTrustedAuthority` 要求 `trustedHosts` 配置是规范化的裸 authority——会被 WHATWG 解析悄悄改写的写法（内嵌用户名、零填充端口、非规范 IPv6）一律启动期大声报错。
 
@@ -85,7 +85,7 @@ schema-form 是"设置/插件配置表单"的 schema 运行时：`model.ts` 的 
 
 ## 6.7 client/web —— bootWebShell 两阶段启动
 
-`AppWebEntry`（`src/boot.tsx`）是 web 壳的内核：**先出 loading 页，再换真 UI，一次性翻转**。两阶段：阶段一（cordis 不存在时）解析 `__DSH_BOOT__` → 建 `ClientModuleSystem`（`registerStatic(APP_SHELL_ID, AppShell)` 装唯一 shell-own 模块）→ `createRoot` 渲染 `AppRoot` → 与此同时**并行预取 immediately 层**；阶段二（cordis 就绪后）`ctx.plugin(Loader)` → **在产生任何 entry 之前注入 `loader.internal = this.modules`**（裸 dynamic import 在浏览器里是必死的 tripwire，绝不能成为路径）→ 等预取屏障 → 按 `[MODULES_ID, ...plugins, APP_SHELL_ID]` 并发建 entry → `loader.await()` 后**全量 sweep**：
+`AppWebEntry`（`src/boot.tsx`）是 web 壳的内核：**先出 loading 页，再换真 UI，一次性翻转**。两阶段：阶段一（cordis 不存在时）解析 `__DSH_BOOT__` → 建 `ClientModuleSystem`（`registerStatic(APP_SHELL_ID, AppShell)` 与 `registerStatic(MODULES_ID, ModulesClient)` 装两个 shell-own 模块）→ `createRoot` 渲染 `AppRoot` → 与此同时**并行预取 immediately 层**；阶段二（cordis 就绪后）`ctx.plugin(Loader)` → **在产生任何 entry 之前注入 `loader.internal = this.modules`**（裸 dynamic import 在浏览器里是必死的 tripwire，绝不能成为路径）→ 等预取屏障 → 按 `[MODULES_ID, ...plugins, APP_SHELL_ID]` 并发建 entry → `loader.await()` 后**全量 sweep**：
 
 ```ts
 // src/boot.tsx —— 全 ACTIVE 否则 fail loud，逐条点名谁/什么/哪个服务
@@ -209,11 +209,11 @@ if (handler === undefined) {
 }
 ```
 
-**cordis-client-runner** 是浏览器半体：`client/runtime.ts` 等九个文件把动态插件在**闭包里求值**（非 vm），自带 facade、slot 目录、api 目录、guard、orchestrator、timer；HOST 半体与 CLIENT 半体因此是两套运行环境——"双半插件"：host 半体在 vm 沙箱、client 半体在页面闭包，共用同一份 `pluginRunId` 作为身份与陈旧性判据。**tool-cordis** 把动态包封装成模型可见工具：`providers.ts` 提供器、`api-catalog.ts`/`inspect.ts` 探查目录、`prompt.ts`/`present.ts` 提示与表现、`fiber-state.ts` 与 runner 生命周期对齐。**ui-cordis** 的卡片模型（`client/card-model.ts` + `CordisPanel`/`CordisDefineRow`/`CordisRunRow`）把"定义/运行/动作"三态渲染成槽位卡片，`inventory.ts` 经 `DynamicCordisRunnerService` 的 remote 面拉取清单。
+**cordis-client-runner** 是浏览器半体：`client/runtime.ts` 等十个文件（api-catalog / evaluator / guard / index / inspect-registry / orchestrator / providers / runtime / slot-catalog / timer）把动态插件在**闭包里求值**（非 vm），自带 facade、slot 目录、api 目录、guard、orchestrator、timer；HOST 半体与 CLIENT 半体因此是两套运行环境——"双半插件"：host 半体在 vm 沙箱、client 半体在页面闭包，共用同一份 `pluginRunId` 作为身份与陈旧性判据。**tool-cordis** 把动态包封装成模型可见工具：`providers.ts` 提供器、`api-catalog.ts`/`inspect.ts` 探查目录、`prompt.ts`/`present.ts` 提示与表现、`fiber-state.ts` 与 runner 生命周期对齐。**ui-cordis** 的卡片模型（`client/card-model.ts` + `CordisPanel`/`CordisDefineRow`/`CordisRunRow`）把"定义/运行/动作"三态渲染成槽位卡片，`inventory.ts` 经 `DynamicCordisRunnerService` 的 remote 面拉取清单。
 
-## 6.11 host —— 七个宿主包
+## 6.11 host —— 八个宿主包
 
-**webserver**：`WebServer extends Service` 持有 exact/prefixes 两张路由表 + upgrade 表 + index 变换 taps，重复注册即抛，注册返回 disposer（全部随 fiber 卸载）；listen 前无路由命中一律 404，与"启动期插件尚未注册"共存。**frontend-static**：SPA 分发器，经 webserver 的 index taps 把 `__DSH_BOOT__`、theme 等注入 HTML。**apiproxy**：`ApiProxyService` 是 30+ 域（`api/` 下 host/events/llm/jobs/credentials/approvals/downloads/goals/questions/agent-presets 各配 `.schema.ts`）的 RPC 桥，`fetch/` 目录提供浏览器侧 Fetch 实现，`api-proxy.ts` 把 websocket-downlink 的帧转成 `ServerRequest` 交付 session 层。**directory-picker×4**：`directory-picker`（错误类型 + 服务契约）与三个后端——`-native`（OS 原生对话框）、`-browse`（浏览器目录浏览，`boundedInsert` 窗口化列表 + `raceAbort`）、`-auto`（探针决策：`canExecute` + `resolveDirectoryPickerBackend` 按宿主事实选后端）。**plugin-inventory**：`PluginInventoryGateway extends TypertRemoteService`，把 host 侧插件清单以 remote 服务形式供 settings 页查询。
+**webserver**：`WebServer extends Service` 持有 exact/prefixes 两张路由表 + upgrade 表 + index 变换 taps，重复注册即抛，注册返回 disposer（全部随 fiber 卸载）；listen 前无路由命中一律 404，与"启动期插件尚未注册"共存。**frontend-static**：SPA 分发器，经 webserver 的 index taps 把 `__DSH_BOOT__`、theme 等注入 HTML。**apiproxy**：`ApiProxyService` 是 16 个域（`api/` 下 agent-presets/approvals/credentials/downloads/events/goals/host/jobs/llm/questions/rpc/sessions/settings/skills/subagents/workspace 各配 `.schema.ts`，另有 rpc-map/session-search/index 等共 35 个 API 文件）的 RPC 桥，`fetch/` 目录提供浏览器侧 Fetch 实现，`api-proxy.ts` 把 websocket-downlink 的帧转成 `ServerRequest` 交付 session 层。**directory-picker×4**：`directory-picker`（错误类型 + 服务契约）与三个后端——`-native`（OS 原生对话框）、`-browse`（浏览器目录浏览，`boundedInsert` 窗口化列表 + `raceAbort`）、`-auto`（探针决策：`canExecute` + `resolveDirectoryPickerBackend` 按宿主事实选后端）。**plugin-inventory**：`PluginInventoryGateway extends TypertRemoteService`，把 host 侧插件清单以 remote 服务形式供 settings 页查询。
 
 ## 6.12 acp —— 自动化专用 Agent Client Protocol 服务器
 
@@ -229,7 +229,7 @@ if (handler === undefined) {
 
 **server** 是插件形态的服务端：`sdk/server` 以 Cordis 插件挂进 runtime，把 `process.stdin/stdout` 变成 RPC 分发器——任何 `ctx.xxx` 服务都可以注册成可调用的 RPC method（register 表驱动，动态可扩）。
 
-**client**（`packages/sdk/client/src/DeepSeekHarnessClient.ts`）是 TS 侧客户端：`spawn()` 拉起 runtime 子进程 → `initialize` 握手 → 返回带方法绑定的句柄。它驱动**同一个单文件 exe 运行时**（与 Python SDK 共用），因此"Node 程序里嵌一个 dsh runtime"与"Python 程序里嵌一个 dsh runtime"走的是同一条 stdio 协议——这就是第 7 章 python/sdk 的基础。
+**client**（`packages/sdk/client/src/client.ts`，类名 `HarnessClient`）是 TS 侧客户端：`spawn()` 拉起 runtime 子进程 → `initialize` 握手 → 返回带方法绑定的句柄。它驱动**同一个单文件 exe 运行时**（与 Python SDK 共用），因此"Node 程序里嵌一个 dsh runtime"与"Python 程序里嵌一个 dsh runtime"走的是同一条 stdio 协议——这就是第 7 章 python/sdk 的基础。
 
 ## 6.14 typert —— 模型驱动的 TypeScript 代码生成四件套
 

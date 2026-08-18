@@ -1,6 +1,6 @@
 # 5b. 能力层（二）：协作、子智能体与工作流
 
-> 本文是白皮书第 5 章《能力层》的深度解析 B 卷，覆盖「协作与智能体编排域」：技能（skill×4）、人机交互（interaction×5）、工作流（workflow×4）、子智能体（subagent×11）、预设（preset×2）、通用工具库（util×8）、工作区（workspace），并以简略带过的方式收尾 boot×2 / bundle×3（已在第 2 章覆盖其形态，此处只点接缝关系）。A 卷（执行与进程域）见 `05a-capabilities-exec.md`。图占位 `<!--FIG subagent-backends-->` 与 `<!--FIG workflow-worker-->` 分别置于子智能体注册表与 worker-thread 小节。
+> 本文是白皮书第 5 章《能力层》的深度解析 B 卷，覆盖「协作与智能体编排域」：技能（skill×4）、人机交互（interaction×5）、工作流（workflow×4）、子智能体（subagent×11）、预设（preset×2）、通用工具库（util×7）、工作区（workspace），并以简略带过的方式收尾 boot×2 / bundle×3（已在第 2 章覆盖其形态，此处只点接缝关系）。A 卷（执行与进程域）见 `05a-capabilities-exec.md`。图占位 `<!--FIG subagent-backends-->` 与 `<!--FIG workflow-worker-->` 分别置于子智能体注册表与 worker-thread 小节。
 
 ## 5b.1 技能域（skill）
 
@@ -62,7 +62,7 @@
 
 ### 5b.2.2 权限预设 `permission-presets`（`packages/interaction/permission-presets/src/*`）
 
-命名成组的权限裁决策略。`client.ts` 提供客户端侧查询接口，完善模式（第 2 章）里人机共治：预设把「读工作区文件、跑只读命令」等高频裁决折叠成一个可批处理的名字，减少打断。预设不可叠加出「更宽」——组合语义由 `types.ts` 保证收敛到最严单预设，防「两个宽松预设叠成放任」的经典漏洞。
+命名成组的权限裁决策略。`client.ts` 提供客户端侧查询接口，完善模式（第 2 章）里人机共治：预设把「读工作区文件、跑只读命令」等高频裁决折叠成一个可批处理的名字，减少打断。预设不可叠加出「更宽」——组合语义收敛到最严单预设（权限投影是**单一 current 值**：预设表键或派生 custom，无叠加语义），防「两个宽松预设叠成放任」的经典漏洞。
 
 ### 5b.2.3 提问工具 `tool-ask-user`（`packages/interaction/tool-ask-user/src/index.ts`）
 
@@ -277,7 +277,7 @@ per-agent 人设是可组合行：全局人设归 `dsh-system-prompt` 的 config
 - **native-command**（`packages/util/native-command/src/index.ts`）：`runNativeCommand(command, args, signal)`——不经 shell 的直接执行原语（spawn argv 直通），shell 注入防护的最底层；凡「必须不经过 shell」的位置都用它。
 - **output-retention**（`packages/util/output-retention/src/index.ts`）：`ItemRetainer`（bound 有序逻辑单元：路径/grep 匹配）与 `TextRetainer`（bound 字节文本流：bash 输出/web 正文，head/tail/headTail 保留且不拆 UTF-8）——「我们留了什么、omit 了什么」的机械答案；**库而非服务**：无 ctx、无事件、实例内状态，工具包直接 import。
 - **timeout**（`packages/util/timeout/src/index.ts`）：`TimeoutReason`（能力属主超时码 + 过期毫秒）、`clampTimeout`/`deadline`、`MAX_TIMER_DELAY_MS = 2_147_483_647`——全书超时的单一词典：provider 抛 `TimeoutReason`，对外经 `timeoutOf` 翻译成带码结果。
-- **workspace**（`packages/workspace/workspace/src/*`）：工作区实体的发现与规范（`entity.ts`/`spec.ts`/`paths.ts`）——`resolveWorkspaceRoot`、会话 cwd、沙箱可写根的来源；fs-sandbox 的 `writableRoots` 与 sandbox-policy 的根解析都读它。
+- **workspace**（`packages/workspace/workspace/src/*`）：工作区实体的发现与规范（`entity.ts`/`spec.ts`/`paths.ts`）——`WorkspaceRecord` / `WorkspaceDomainSpec` 的会话语义与可见路径约束。注意区分它的邻居：`resolveWorkspaceRoot`（canonicalPath 规范化）定义于 `packages/sandbox/sandbox-policy/src/index.ts:33`，沙箱可写根 `writableRoots`（workspaceRoot + `/tmp` + 平台临时目录）来自 `packages/sandbox/sandbox/src/roots.ts:52`，会话 cwd 由会话层提供——各司其职，不都在 workspace 包。
 
 ## 5b.7 启动与打包（简略）
 

@@ -413,9 +413,9 @@
 
 <p>assistant 消息是<strong>多 content-block 结构</strong>（text / tool-call / …），必须按块过滤再拼接——模型输出一段文本后调用工具，再输出文本，最终回复只取 text 块。</p>
 <h3 id="243-web-app">2.4.3 web-app —— 浏览器外表</h3>
-<p>代码路径：<code>packages/bundle/web-app/src/index.ts</code>（185 行）+ <code>startup.ts</code>（82 行）。web patch 层在 base 之上叠加：frontend-static（SPA dist 服务）、webserver 路由注册、静态回落；同时<strong>禁用 base 中不适合 web 的共享模块级 <code>hmr</code> 行</strong>（浏览器侧重载生命周期未测），改为配置级 watch-only HMR（见 2.2.4 的兜底逻辑）。<code>startup.ts</code> 提供进程入口：<code>mountRootInclude</code> 管线 → <code>boot</code> → 把前端 dist 交给 webserver 服务。</p>
+<p>代码路径：<code>packages/bundle/web-app/src/index.ts</code>（185 行）+ <code>startup.ts</code>（82 行）。web patch 层在 base 之上叠加：frontend-static（SPA dist 服务）、webserver 路由注册、静态回落；同时<strong>禁用 base 中不适合 web 的共享模块级 <code>hmr</code> 行</strong>（浏览器侧重载生命周期未测），改为配置级 watch-only HMR（见 2.2.4 的兜底逻辑）。要注意 <code>startup.ts</code> 的角色：它不是启动管线，而是 <strong>web CLI flag 提供者</strong>——用 commander 解析 <code>dsh --profile web</code> 的 <code>--host</code> / <code>--port</code> / <code>--trusted-host</code> flag 族并 <code>ctx.provide(WEB_STARTUP_SERVICE)</code>（插件名 'web-startup'），flag 行经该服务读取；真正的启动链路（frontend-static → webserver 注册 → 静态回落）由 web-app 的 <code>cordis.patch.yml</code> 行声明。</p>
 <h2 id="25-bootcmdline">2.5 boot/cmdline：不可变命令行交接</h2>
-<p>代码路径：<code>packages/boot/cmdline/src/index.ts</code>。四个导出：</p>
+<p>代码路径：<code>packages/boot/cmdline/src/index.ts</code>。五个导出：</p>
 <div class="codehilite" style="background: #ffffff"><pre style="line-height: 125%;"><span></span><code><span style="color: #A90D91">export</span> <span style="color: #A90D91">interface</span> <span style="color: #000">CmdlineArgs</span> { <span style="color: #000">…</span> }        <span style="color: #177500">// 不可变参数快照</span>
 <span style="color: #A90D91">export</span> <span style="color: #A90D91">interface</span> <span style="color: #000">AppExit</span> { <span style="color: #000">…</span> }            <span style="color: #177500">// 有界退出请求 { code }</span>
 <span style="color: #A90D91">export</span> <span style="color: #A90D91">interface</span> <span style="color: #000">CmdlineHost</span> { <span style="color: #000">…</span> }

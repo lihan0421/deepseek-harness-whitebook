@@ -19,7 +19,7 @@
 <details class="tocbox" open><summary>本页目录</summary><ul><li class="toc-l1"><a href="#8">8. 工程化设施</a></li></ul></details>
 <h1 id="8">8. 工程化设施</h1>
 <h2 id="81-scripts">8.1 scripts 族：可审计的自动化分类账</h2>
-<p>根目录 <code>scripts/</code> 下有 149 个文件，绝大多数遵循 <strong>beam 成对模式</strong>：<code>scripts/xxx.ts</code> 实现 + <code>scripts/xxx.spec.ts</code> 回归测试（<code>archived-agent-notes</code>、<code>change-scope</code>、<code>clean</code>、<code>cordis-config-files</code>、<code>cordis-core-api</code>、<code>coverate-exempt</code>、<code>gen-client-catalog</code>、<code>package-invariants</code>、<code>paired-markdown-derivatives</code>、<code>run-gates</code>、<code>run-oxlint</code>、<code>translation-pairing</code> 等 30+ 对）。脚本不是一次性手工作业，而是被测试钉住的可维护代码。按职责可分为六族：</p>
+<p>根目录 <code>scripts/</code> 下有 149 个文件，绝大多数遵循<strong>成对模式</strong>：<code>scripts/xxx.ts</code> 实现 + <code>scripts/xxx.spec.ts</code> 回归测试（实测 46 个 <code>.spec.ts</code>；如 <code>archived-agent-notes</code>、<code>change-scope</code>、<code>clean</code>、<code>cordis-config-files</code>、<code>cordis-core-api</code>、<code>coverage-exempt</code>、<code>gen-client-catalog</code>、<code>package-invariants</code>、<code>paired-markdown-derivatives</code>、<code>run-gates</code>、<code>run-oxlint</code>、<code>translation-pairing</code> 等 30+ 对）。脚本不是一次性手工作业，而是被测试钉住的可维护代码。按职责可分为六族：</p>
 <table>
 <thead>
 <tr>
@@ -72,23 +72,29 @@
 </code></pre></div>
 
 <p>依赖侧是 <strong>pnpm workspace + overrides vendored + allowBuilds 白名单</strong>三重约束（<code>pnpm-workspace.yaml</code>）：</p>
-<div class="codehilite" style="background: #ffffff"><pre style="line-height: 125%;"><span></span><code><span style="color: #177500"># pnpm-workspace.yaml</span>
+<div class="codehilite" style="background: #ffffff"><pre style="line-height: 125%;"><span></span><code><span style="color: #177500"># pnpm-workspace.yaml —— 节选（packages/overrides/allowBuilds 三段；另有 linkWorkspacePackages、</span>
+<span style="color: #177500"># peerDependencyRules、minimumReleaseAgeExclude、patchedDependencies(node-pty patch) 等键未列出）</span>
 <span style="color: #000">packages</span>:
-  - <span style="color: #1C01CE">vendor/*</span>            <span style="color: #177500"># vendored 框架源码（cosmokit、schemastery）也是 workspace 成员</span>
+  - <span style="color: #1C01CE">vendor/*</span>            <span style="color: #177500"># vendored 框架源码（cordis、cosmokit、schemastery 等 9 个包）也是 workspace 成员</span>
   - <span style="color: #1C01CE">packages/*/*</span>
   - <span style="color: #1C01CE">native/landlock-run</span>
+  - <span style="color: #1C01CE">native/landlock-run/packages/*</span>   <span style="color: #177500"># landlock-run 的 N-API 矩阵（entry + linux-x64/arm64 预编译）</span>
   - <span style="color: #1C01CE">apps/*</span>
+  - <span style="color: #1C01CE">website</span>              <span style="color: #177500"># VitePress 文档站</span>
+  - <span style="color: #1C01CE">examples</span>             <span style="color: #177500"># 只解析依赖、不参与构建的 demo（见 8.2 下文）</span>
   - <span style="color: #1C01CE">python/sdk-runtime</span>  <span style="color: #177500"># 单 exe 部署根：纯依赖清单，闭包即产物</span>
 <span style="color: #000">overrides</span>:
   <span style="color: #C41A16">&#39;@deepseek-ai/cosmokit&#39;</span>: <span style="color: #C41A16">&#39;link:vendor/cosmokit&#39;</span>     <span style="color: #177500"># 本地钉死 vendored 源码</span>
   <span style="color: #C41A16">&#39;@deepseek-ai/schemastery&#39;</span>: <span style="color: #C41A16">&#39;link:vendor/schemastery&#39;</span>
-<span style="color: #000">allowBuilds</span>:  <span style="color: #177500"># pnpm 10 strictDepBuilds：未列出的 install 脚本 = 硬错误（默认拒绝）</span>
+<span style="color: #000">allowBuilds</span>:  <span style="color: #177500"># pnpm 10+ strictDepBuilds：未列出的 install 脚本 = 硬错误（默认拒绝）</span>
   <span style="color: #000">esbuild</span>: <span style="color: #1C01CE">true</span>
   <span style="color: #000">lefthook</span>: <span style="color: #1C01CE">true</span>
   <span style="color: #000">node-pty</span>: <span style="color: #1C01CE">true</span>
   <span style="color: #000">koffi</span>: <span style="color: #1C01CE">true</span>
+  <span style="color: #000">node-addon-require-builtin</span>: <span style="color: #1C01CE">false</span>
   <span style="color: #C41A16">&#39;@google/genai&#39;</span>: <span style="color: #1C01CE">false</span>    <span style="color: #177500"># 有脚本但都是 no-op，显式拒绝</span>
   <span style="color: #000">protobufjs</span>: <span style="color: #1C01CE">false</span>
+  <span style="color: #C41A16">&#39;@deepseek-ai/dsh-subprocess-local@file:packages/subprocess/subprocess-local&#39;</span>: <span style="color: #1C01CE">true</span>  <span style="color: #177500"># Python runtime 部署要恢复 node-pty helper 可执行位</span>
 </code></pre></div>
 
 <p><code>examples/</code> 以"只解析依赖、不参与构建"的方式加入 workspace（tsdown 的显式 glob 排除它们），使 demo 可以走真实包 <code>exports→lib</code> 解析而无需为 demo 构建。</p>
@@ -106,7 +112,7 @@
 </ul>
 <p>复用层是 <code>packages/test-support/</code> 六个包（§6.16）：<code>llm-mock-server</code> 提供 24 项行为故障谱，<code>llm-replay</code> 提供录制/回放，<code>acp-snapshot</code> 提供场景套件工厂，<code>agent-loop-testkit</code> 提供 agent 循环依赖挂载，<code>client-runtime</code> 提供测试 runtime，<code>loader-smoke</code> 提供模式感知启动解析——金字塔上层（e2e、快照、perf）全部站在同一套夹具上。<code>coverage-exempt.ts</code> 显式登记 heavy 套件在 <code>DSH_COVERAGE_EXEMPT_HEAVY</code> 下的豁免。</p>
 <h2 id="84-ci-linux-windows">8.4 CI 双场：Linux 企业场 + Windows 原生场</h2>
-<p><code>.github/workflows/</code> 16 条流水线构成双场格局。<strong>主场 Linux</strong>：<code>ci.yml</code> 的 enterprise 作业（static / coverage / consumers）跑在带 failover 池的 runner 上（<code>vm-backup</code> 池接管即故障切换，无需改工作流），每个兼容性契约（Node 版本矩阵）一条独立 hosted 作业；<strong>Windows 场</strong>：<code>windows-native</code> 作业保有完整原生内核清单，配套 <code>check:windows-blocking / windows-complete / windows-observational</code> 三级门禁（<code>check:windows-wine</code> 用 wine 在 Linux 上预演 Windows 门禁），Node-pty 的 ConPTY、koffi 的 <code>MoveFileExW</code> 写穿发布这类平台行为只在真 Windows 上验证。门禁集中在 <code>pnpm run check:ci</code> 一个入口：</p>
+<p><code>.github/workflows/</code> 15 条流水线构成双场格局。<strong>主场 Linux</strong>：<code>ci.yml</code> 的 enterprise 作业（static / coverage / consumers）跑在带 failover 池的 runner 上（<code>vm-backup</code> 池接管即故障切换，无需改工作流），每个兼容性契约（Node 版本矩阵）一条独立 hosted 作业；<strong>Windows 场</strong>：<code>windows-native</code> 作业保有完整原生内核清单，配套 <code>check:ci:windows-blocking / check:ci:windows-complete / check:ci:windows-observational</code> 三级门禁（<code>check:windows-wine</code> 用 wine 在 Linux 上预演 Windows 门禁），Node-pty 的 ConPTY、koffi 的 <code>MoveFileExW</code> 写穿发布这类平台行为只在真 Windows 上验证。门禁集中在 <code>pnpm run check:ci</code> 一个入口：</p>
 <div class="codehilite" style="background: #ffffff"><pre style="line-height: 125%;"><span></span><code>// package.json —— 门禁 lane 即 CI 作业清单（run-gates.ts 驱动）
 &quot;check:all&quot;: &quot;tsx scripts/run-gates.ts check-all&quot;,
 &quot;check:ci&quot;: &quot;tsx scripts/run-gates.ts ci-primary&quot;,
@@ -117,10 +123,10 @@
 &quot;check:ci:artifacts&quot;: &quot;tsx scripts/run-gates.ts ci-artifacts&quot;
 </code></pre></div>
 
-<p>配套专用流水线：<code>e2e.yml</code> + <code>e2b-e2e.yml</code>（E2B 沙箱端到端）、<code>sandbox.yml</code>（Landlock/bash 沙箱矩阵）、<code>landlock-run.yml</code> + <code>landlock-run-release.yml</code>（原生插件矩阵+发布）、<code>python-release.yml</code>、<code>release.yml</code>、<code>release-vendor.yml</code>、<code>docs-pages.yml</code>、<code>expected-filenames.yml</code>（文件名清单）、<code>issue-lifecycle.yml</code> / <code>issue-policy.yml</code>（issue 治理）。</p>
+<p>配套专用流水线：<code>e2e.yml</code> + <code>e2b-e2e.yml</code>（E2B 沙箱端到端）、<code>sandbox.yml</code>（Landlock/bash 沙箱矩阵）、<code>landlock-run.yml</code> + <code>landlock-run-release.yml</code>（原生插件矩阵+发布）、<code>build-exe-for-python-sdk.yml</code>、<code>python-release.yml</code>、<code>release.yml</code>、<code>release-vendor.yml</code>、<code>pi-ai-provider-e2e.yml</code>（可选 LLM 后端 pi-ai 的端到端）、<code>docs-pages.yml</code>、<code>expected-filenames.yml</code>（文件名清单）、<code>issue-lifecycle.yml</code> / <code>issue-policy.yml</code>（issue 治理）。</p>
 <h2 id="85-agentsmdtsconfig-docs-i18n">8.5 规范化文件：AGENTS.md、tsconfig 分叉、docs i18n 三语</h2>
-<p><strong>AGENTS.md</strong> 分层存在：根、<code>packages/</code>、<code>scripts/</code>、<code>native/landlock-run/</code> 各有自己的 AGENTS.md，向 agent（和人类）声明该层的不变量——例如 scripts/AGENTS.md 规定 beam 成对模式，examples/AGENTS.md 声明"只解析依赖、非构建目标"。</p>
-<p><strong>tsconfig 分叉</strong>是双面架构的类型系统投影：<code>tsconfig.json</code> 聚合 <code>tsconfig.host.json</code> 与 <code>tsconfig.client.json</code> 两个检查单元，因为<strong>两侧在同一个 key 下合并 cordis Context（sessions、loader）却提供不同服务，一个程序无法同时看到两边</strong>；重叠叶包（session/llm/tools/apiproxy 等）构建一次、由每侧的引用共享（<code>tsconfig.base.client.json</code> 从客户端视角约束浏览器纯度）。<code>tsconfig.host.json</code> 的注释直接说明："Split from the host aggregate because both sides merge cordis Context under the same keys ... one program cannot see both."</p>
+<p><strong>AGENTS.md</strong> 分层存在：根、<code>packages/</code>、<code>scripts/</code>、<code>native/landlock-run/</code> 各有自己的 AGENTS.md，向 agent（和人类）声明该层的不变量——例如 scripts/AGENTS.md（仅 3 行）声明 gate 脚本的调用纪律（pnpm shell-free、仓库相对 glob 规范化、平台适配留在各自 gate 内），examples/AGENTS.md 声明"只解析依赖、非构建目标"。</p>
+<p><strong>tsconfig 分叉</strong>是双面架构的类型系统投影：<code>tsconfig.json</code> 聚合 <code>tsconfig.host.json</code> 与 <code>tsconfig.client.json</code> 两个检查单元，因为<strong>两侧在同一个 key 下合并 cordis Context（sessions、loader）却提供不同服务，一个程序无法同时看到两边</strong>；重叠叶包（session/llm/tools/apiproxy 等）构建一次、由每侧的引用共享（<code>tsconfig.base.client.json</code> 从客户端视角约束浏览器纯度）。<code>tsconfig.host.json</code> 的注释原文：「Host aggregate (one of the two check units; see tsconfig.json) ... the two sides merge cordis Context under the same keys, one program cannot see both.」</p>
 <p><strong>docs i18n 三语机制</strong>：每个文档三件套 <code>*.md</code>（英文）+ <code>*.zh.md</code>（中文）+ <code>*.i18n.yaml</code>（配对一致性记录）；<code>CONTRIBUTING.i18n.yaml</code> 存两侧 git blob hash，编辑任一侧后须带另一侧并 <code>pnpm run verify-translation-pairing --write</code> 重录：</p>
 <div class="codehilite" style="background: #ffffff"><pre style="line-height: 125%;"><span></span><code><span style="color: #177500"># CONTRIBUTING.i18n.yaml —— 双语配对一致性凭据</span>
 <span style="color: #000">CONTRIBUTING.md</span>: <span style="color: #1C01CE">9f30e23a6d9567db7d6097cb82e481b16dda299e</span>

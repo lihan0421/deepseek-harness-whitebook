@@ -3,7 +3,7 @@
 本项目（deepseek-ai/deepseek-harness）的**结构化代码解析白皮书**，以静态 HTML 呈现，专为 GitHub 阅读与离线浏览设计：
 
 - **零 JS 依赖**：架构图是纯 CSS 盒子图、代码高亮是构建期 Pygments 生成——GitHub 安全预览（禁脚本）下也能完整渲染；
-- **逐包逐代码段**：约 200 个包，每包给出定位、核心抽象（真实签名）、关键代码段（真实摘录 + 逐段讲解）；
+- **逐包逐代码段**：219 个正式包，每包给出定位、核心抽象（真实签名）、关键代码段（真实摘录 + 逐段讲解）；
 - **配套文档**：仓库根目录的 `DEEPSEEK_HARNESS_CODE_HANDBOOK.md` 是同内容的单文件 Markdown 版。
 
 ## 目录结构
@@ -14,7 +14,7 @@ whitepaper/
   styles.css         # 全部页面的共享样式
   chapters/          # 生成的每章 HTML（自包含、互链）
   src/               # 章节源文件（Markdown，含 <!--FIG key--> 图占位）
-  diagrams.py        # CSS 图生成器（20 张架构图）
+  diagrams.py        # CSS 图生成器（24 张架构图）
   build.py           # 构建管线：markdown → 高亮 HTML
 ```
 
